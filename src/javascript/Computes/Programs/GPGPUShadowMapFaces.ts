@@ -3,8 +3,8 @@ import * as tf from '@tensorflow/tfjs'
 import * as su from '../../Utils/ShadowMapUtils'
 import { GPGPUProgram } from '@tensorflow/tfjs-backend-webgl'
 import { MathBackendWebGL } from '@tensorflow/tfjs-backend-webgl'
-import { unstack3dPacked } from './unstack3dPacked'
-import { stack3dPacked } from './stack3dPacked'
+import { UnstackPackedProgram } from './unstack3dPacked'
+import { stack3d } from './stack3d'
 import { minPool3d } from './pool3d'
 import { type Sign, type Octant, type Axis } from '../../Utils/ShadowMapUtils'
 
@@ -199,8 +199,11 @@ class ComputeFaceMinValuesProgram implements GPGPUProgram
         shape: [number, number, number],
         dominantAxis: Axis = 'z',
         directionOctant: Octant = '+++',
+        hollow: boolean = false,
     ) {
         const [depth, height, width] = shape
+
+        if (hollow) this.variableNames.push('B')
 
         this.outputShape = [depth + 1, height + 1, width + 1, 2, 2]
         this.userCode = `
@@ -288,7 +291,14 @@ class ComputeFaceMinValuesProgram implements GPGPUProgram
 
         void main()
         {
-            setOutput(vec4(computeFaceMinValues(outputCoords()), 0.0));
+            ivec3 cellCoords = outputCoords();
+            ${hollow ? `
+            if (getB(cellCoords.z, cellCoords.y, cellCoords.x) > 0.5)
+            {
+                setOutput(vec4(vec3(NEG_INF), 0.0));
+                return;
+            }` : ''}
+            setOutput(vec4(computeFaceMinValues(cellCoords), 0.0));
         }
         `
     }
@@ -406,9 +416,8 @@ class ComputeFaceMaxValuesProgram implements GPGPUProgram
 }
 
 /**
- * Ordered slice-sweep propagation. A is the current raw slice; B is the already
- * propagated previous slice, so this behaves like a Gauss-Seidel-style dynamic
- * program along the dominant axis.
+ * Ordered slice-sweep propagation. A holds the raw face minima; B is the
+ * propagated previous slice. Read the current plane directly from A.
  */
 class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
 {
@@ -449,8 +458,10 @@ class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
 
         vec3 currentSliceAt(ivec3 sliceCoords)
         {
-            return validSliceCoords(sliceCoords) ? 
-                getA(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0).xyz : vec3(NEG_INF);
+            if (!validSliceCoords(sliceCoords)) return vec3(NEG_INF);
+
+            sliceCoords.${dominantAxis} = slice;
+            return getA(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0).xyz;
         }
 
         vec3 previousSliceAt(ivec3 sliceCoords)
@@ -600,6 +611,35 @@ class IterateFaceMinmaxValuesProgram implements GPGPUProgram
     }
 }
 
+const computeFaceMarginsGLSL = `
+        float computeXFaceMargin(vec3 c111, vec3 c110, vec3 c101)
+        {
+            float minValues = min(c110.z, c101.y);
+            return c111.x - minValues;
+        }
+
+        float computeYFaceMargin(vec3 c111, vec3 c110, vec3 c011)
+        {
+            float minValues = min(c110.z, c011.x);
+            return c111.y - minValues;
+        }
+
+        float computeZFaceMargin(vec3 c111, vec3 c110, vec3 c101, vec3 c011)
+        {
+            float minValues = min(c110.z, min(c101.y, c011.x));
+            return c111.z - minValues;
+        }
+
+        vec3 computeFaceMargins(vec3 c111, vec3 c110, vec3 c101, vec3 c011)
+        {
+            float xFaceMargin = computeXFaceMargin(c111, c110, c101);
+            float yFaceMargin = computeYFaceMargin(c111, c110, c011);
+            float zFaceMargin = computeZFaceMargin(c111, c110, c101, c011);
+
+            return vec3(xFaceMargin, yFaceMargin, zFaceMargin);
+        }
+        `
+
 /**
  * Compares face maxima against propagated bottlenecks. A face is shadowed when
  * the remaining margin is within tolerance, preserving conservative rejection.
@@ -652,32 +692,7 @@ class ComputeFaceShadowsProgram implements GPGPUProgram
                 getB(cellCoords.z, cellCoords.y, cellCoords.x, 0, 0).xyz : vec3(NEG_INF);
         }
 
-        float computeXFaceMargin(vec3 c111, vec3 c110, vec3 c101)
-        {
-            float minValues = min(c110.z, c101.y);
-            return c111.x - minValues;
-        }
-
-        float computeYFaceMargin(vec3 c111, vec3 c110, vec3 c011)
-        {
-            float minValues = min(c110.z, c011.x);
-            return c111.y - minValues;
-        }
-
-        float computeZFaceMargin(vec3 c111, vec3 c110, vec3 c101, vec3 c011)
-        {
-            float minValues = min(c110.z, min(c101.y, c011.x));
-            return c111.z - minValues;
-        }
-
-        vec3 computeFaceMargins(vec3 c111, vec3 c110, vec3 c101, vec3 c011)
-        {
-            float xFaceMargin = computeXFaceMargin(c111, c110, c101);
-            float yFaceMargin = computeYFaceMargin(c111, c110, c011);
-            float zFaceMargin = computeZFaceMargin(c111, c110, c101, c011);
-
-            return vec3(xFaceMargin, yFaceMargin, zFaceMargin);
-        }
+        ${computeFaceMarginsGLSL}
 
         bvec3 computeFaceShadows(ivec3 cellCoords)
         {
@@ -885,6 +900,73 @@ class ComputeCellShadowsProgram implements GPGPUProgram
     }
 }
 
+/**
+ * A holds the face maxima, B the current propagated slice, and C the previous
+ * propagated slice. Store one cell flag after comparing the three face margins.
+ */
+class ComputeCellShadowsSliceProgram implements GPGPUProgram
+{
+    variableNames = ['A', 'B', 'C']
+    outputShape: [number, number, number]
+    userCode: string
+    packedInputs = true
+    packedOutput = false
+    customUniforms = [{ name: 'slice', type: 'int' as const }, { name: 'tolerance', type: 'float' as const }]
+
+    constructor(
+        shape: [number, number, number, 2, 2],
+        dominantAxis: Axis,
+        directionOctant: Octant,
+    ) {
+        const [depth, height, width] = shape
+        const { permute, reverse } = su.dominantAxisOctantToPermuteReverse(dominantAxis, directionOctant)
+        const axes = ['z', 'y', 'x']
+        const transverseEntry = permute.slice(1).map(dimension => {
+            const entry = reverse.includes(dimension) ? shape[dimension] - 1 : 0
+            return `sliceCoords.${axes[dimension]} == ${entry}`
+        }).join(' || ')
+
+        this.outputShape = [depth, height, width]
+        this.userCode = `
+        ivec3 outputCoords()
+        {
+            ivec3 sliceCoords = getOutputCoords();
+            return ivec3(sliceCoords.z, sliceCoords.y, sliceCoords.x);
+        }
+
+        vec3 faceMaxValuesAt(ivec3 cellCoords)
+        {
+            cellCoords.${dominantAxis} = slice;
+            return getA(cellCoords.z, cellCoords.y, cellCoords.x, 0, 0).xyz;
+        }
+
+        ${computeFaceMarginsGLSL}
+
+        void main()
+        {
+            ivec3 sliceCoords = outputCoords();
+
+            // A cell needs an incoming bound for all three faces.
+            if (${transverseEntry})
+            {
+                setOutput(0.0);
+                return;
+            }
+
+            ivec3 c101Coords = sliceCoords + ivec3(${sliceOffset( 0, -1,  0, dominantAxis, directionOctant)});
+            ivec3 c011Coords = sliceCoords + ivec3(${sliceOffset(-1,  0,  0, dominantAxis, directionOctant)});
+            vec3 c111 = faceMaxValuesAt(sliceCoords);
+            vec3 c110 = getC(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0).xyz;
+            vec3 c101 = getB(c101Coords.z, c101Coords.y, c101Coords.x, 0, 0).xyz;
+            vec3 c011 = getB(c011Coords.z, c011Coords.y, c011Coords.x, 0, 0).xyz;
+
+            vec3 faceMargins = computeFaceMargins(c111, c110, c101, c011);
+            setOutput(float(all(lessThanEqual(faceMargins, vec3(tolerance)))));
+        }
+        `
+    }
+}
+
 function hollowFaceMinValues(
     faceMinValues: tf.Tensor5D,
     faceHoles: tf.Tensor5D,
@@ -905,52 +987,67 @@ function computeFaceMinValues(
     volume: tf.Tensor3D,
     dominantAxis: Axis,
     directionOctant: Octant,
-    verbose: boolean = false
+    verbose: boolean = false,
+    forwardCellShadows?: tf.Tensor3D,
 ): tf.Tensor5D
 {
     const shape = volume.shape
-    const program = new ComputeFaceMinValuesProgram(shape, dominantAxis, directionOctant)
-    const faceMinValues = runWebGLProgram(program, [volume], 'float32', [], true) 
+    const program = new ComputeFaceMinValuesProgram(shape, dominantAxis, directionOctant, Boolean(forwardCellShadows))
+    const inputs = forwardCellShadows ? [volume, forwardCellShadows] : [volume]
+    const faceMinValues = runWebGLProgram(program, inputs, 'float32', [], true)
     if (verbose) logMean3d('faceMinValues', faceMinValues)
 
     return faceMinValues as tf.Tensor5D
 }
 
 /**
- * Fast path: unstack along the sweep axis, process slices in dependency order,
- * then stack them back into the original packed rank-5 layout.
+ * Classify each slice while its propagated faces and the preceding slice are
+ * still available. Only the scalar cell flags need to be stacked.
  */
-function propagateFaceMinmaxValues(
-    faceMinValues: tf.Tensor5D,
+function computeSweptCellShadows(
+    volume: tf.Tensor3D,
     dominantAxis: Axis,
     directionOctant: Octant,
-    verbose: boolean = false
-): tf.Tensor5D
+    errorTolerance: number,
+    verbose: boolean,
+    forwardCellShadows?: tf.Tensor3D,
+): tf.Tensor3D
 {
-    const { permute, reverse } = su.dominantAxisOctantToPermuteReverse(dominantAxis, directionOctant)
-    const dimension = permute[0]
-    const backwards = reverse.includes(dimension)
+    return tf.tidy(() => {
+        const { permute, reverse } = su.dominantAxisOctantToPermuteReverse(dominantAxis, directionOctant)
+        const dimension = permute[0]
+        const backwards = reverse.includes(dimension)
+        const faceMinValues = computeFaceMinValues(volume, dominantAxis, directionOctant, verbose, forwardCellShadows)
+        const faceMaxValues = computeFaceMaxValues(volume, dominantAxis, directionOctant, verbose)
+        const shape = [...faceMinValues.shape] as [number, number, number, 2, 2]
+        const count = shape[dimension]
+        shape[dimension] = 1
 
-    const slices = unstack3dPacked(faceMinValues, dimension)
-    const shape = slices[0].shape as [number, number, number, 2, 2]
-    const propagate = new PropagateFaceMinmaxValuesProgram(shape, dominantAxis, directionOctant)
+        const first = backwards ? count - 1 : 0
+        const end = backwards ? -1 : count
+        const step = backwards ? -1 : 1
+        const unstack = new UnstackPackedProgram(shape, dimension)
+        const propagate = new PropagateFaceMinmaxValuesProgram(shape, dominantAxis, directionOctant)
+        const classify = new ComputeCellShadowsSliceProgram(shape, dominantAxis, directionOctant)
 
-    const start = backwards ? slices.length - 2 : 1
-    const end = backwards ? -1 : slices.length
-    const step = backwards ? -1 : 1
+        let previous = runWebGLProgram(unstack, [faceMinValues], 'float32', [[first]], true)
+        const slices: tf.Tensor[] = new Array(count)
+        // Each entry face needs a bound from outside the lattice, so this slice is a candidate.
+        slices[first] = tf.zeros(classify.outputShape, 'bool')
 
-    for (let i = start; i !== end; i += step)
-    {
-        const next = runWebGLProgram(propagate, [slices[i], slices[i-step]], 'float32', [[i]], true)
-        tf.dispose(slices[i])
-        slices[i] = next
-    }
+        for (let i = first + step; i !== end; i += step)
+        {
+            const current = runWebGLProgram(propagate, [faceMinValues, previous], 'float32', [[i]], true)
+            slices[i] = runWebGLProgram(classify, [faceMaxValues, current, previous], 'bool', [[i], [errorTolerance]], true)
+            previous.dispose()
+            previous = current
+        }
 
-    const faceMinmaxValues = stack3dPacked(slices, dimension) 
-    tf.dispose(slices)
-    if (verbose) logMean3d('faceMinmaxValues', faceMinmaxValues)
-
-    return faceMinmaxValues as tf.Tensor5D
+        tf.dispose([previous, faceMinValues, faceMaxValues])
+        const cellShadows = stack3d(slices, dimension) as tf.Tensor3D
+        if (verbose) logMean3d('cellShadows', cellShadows)
+        return cellShadows
+    })
 }
 
 /**
@@ -1058,16 +1155,7 @@ export function computeUnidirectionalShadowMap(
     verbose: boolean = false
 ): tf.Tensor3D
 {
-    const faceMinValues = computeFaceMinValues(volume, dominantAxis, directionOctant, verbose)
-    const faceMinmaxValues = propagateFaceMinmaxValues(faceMinValues, dominantAxis, directionOctant, verbose)
-    tf.dispose(faceMinValues)
-    
-    const faceMaxValues = computeFaceMaxValues(volume, dominantAxis, directionOctant, verbose)
-    const faceShadows = computeFaceShadows(faceMaxValues, faceMinmaxValues, dominantAxis, directionOctant, errorTolerance, verbose)
-    tf.dispose([faceMinmaxValues, faceMaxValues])
-
-    const cellShadows = computeCellShadows(faceShadows, dominantAxis, directionOctant, verbose)
-    tf.dispose(faceShadows)
+    const cellShadows = computeSweptCellShadows(volume, dominantAxis, directionOctant, errorTolerance, verbose)
 
     if (blockSize === 1) 
         return cellShadows
@@ -1090,34 +1178,13 @@ export function computeBidirectionalShadowMap(
 {   
     // Forward
     const forwardOctant = directionOctant
-    const forwardFaceMinValues = computeFaceMinValues(volume, dominantAxis, forwardOctant, verbose)
-    const forwardFaceMinmaxValues = propagateFaceMinmaxValues(forwardFaceMinValues, dominantAxis, forwardOctant, verbose)
-    tf.dispose(forwardFaceMinValues)
-    
-    const forwardFaceMaxValues = computeFaceMaxValues(volume, dominantAxis, forwardOctant, verbose)
-    const forwardFaceShadows = computeFaceShadows(forwardFaceMaxValues, forwardFaceMinmaxValues, dominantAxis, forwardOctant, errorTolerance, verbose)
-    tf.dispose([forwardFaceMinmaxValues, forwardFaceMaxValues])
-
-    const forwardCellShadows = computeCellShadows(forwardFaceShadows, dominantAxis, forwardOctant, verbose)
-    tf.dispose(forwardFaceShadows)
+    const forwardCellShadows = computeSweptCellShadows(volume, dominantAxis, forwardOctant, errorTolerance, verbose)
 
     // Backward
     const backwardOctant = su.reverseOctant(directionOctant)
-    const backwardFaceHoles = computeFaceHoles(forwardCellShadows, dominantAxis, backwardOctant, verbose)
-
-    const backwardFaceMinValues = computeFaceMinValues(volume, dominantAxis, backwardOctant, verbose)
-    const backwardHollowFaceMinValues = hollowFaceMinValues(backwardFaceMinValues, backwardFaceHoles, dominantAxis, backwardOctant, verbose)
-    tf.dispose([backwardFaceMinValues, backwardFaceHoles])
-
-    const backwardFaceMinmaxValues = propagateFaceMinmaxValues(backwardHollowFaceMinValues, dominantAxis, backwardOctant, verbose)
-    tf.dispose(backwardHollowFaceMinValues)
-    
-    const backwardFaceMaxValues = computeFaceMaxValues(volume, dominantAxis, backwardOctant, verbose)
-    const backwardFaceShadows = computeFaceShadows(backwardFaceMaxValues, backwardFaceMinmaxValues, dominantAxis, backwardOctant, errorTolerance, verbose)
-    tf.dispose([backwardFaceMinmaxValues, backwardFaceMaxValues])
-
-    const backwardCellShadows = computeCellShadows(backwardFaceShadows, dominantAxis, backwardOctant, verbose)
-    tf.dispose(backwardFaceShadows)
+    const backwardCellShadows = computeSweptCellShadows(
+        volume, dominantAxis, backwardOctant, errorTolerance, verbose, forwardCellShadows,
+    )
 
     // Bidirectional 
     const bidirectionalCellShadows = tf.logicalOr(forwardCellShadows, backwardCellShadows) as tf.Tensor3D

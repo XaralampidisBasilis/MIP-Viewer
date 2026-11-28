@@ -57,6 +57,55 @@ The production bundle built into an absolute scratch directory. The browser chec
 
 After correctness checks, a short GPU timer sample on the same CTA preview, 959 × 698 buffer, camera, and cell settings measured median frames of 1.58 ms with distance skipping and 1.59 ms with skipping off. That sample is separate from preprocessing time.
 
+### Face shadow-map preprocessing
+
+The face sweep propagates minima one plane at a time. The previous implementation copied all raw planes into separate textures, then assembled the propagated face values into a volume for classification. In a profile of the bidirectional Z/`+++` group, assembling those slices took about half of the shadow GPU draw time.
+
+The sweep now reads its current plane from the face minima texture. It compares the three face margins while the current and preceding propagated planes are available and assembles one scalar cell flag per cell. Cells at the sweep entry or at either transverse entry edge lack an incoming bound and stay candidates for that sweep. The reverse pass reads the forward cell flags when constructing its minima, so excluded cells contribute the same sentinel without two extra packed textures. Both sweeps retain the original face extrema, margin calculation, and half-float storage.
+
+The comparison used baseline `cb64d6e`, TensorFlow.js 4.21.0, and hardware-accelerated Chrome 158 with ANGLE Direct3D 11 on an AMD Radeon RX 9060 XT. The CTA preview was 256 × 256 × 148 voxels, with face maps, block size 2, `5bit` distances, and tolerance 0.01.
+
+| Measurement | Baseline | Optimized |
+| --- | ---: | ---: |
+| First map build | 5.90 s | 4.12 s |
+| Warm rebuild, median of five | 4.20 s | 2.75 s |
+| Shadow stage GPU time, 12 direction groups | 3.04 s | 1.77 s |
+| Distance stage GPU time, 12 direction groups | 13.0 ms | 10.0 ms |
+| Peak allocated TFJS textures | 262.6 MiB | 207.1 MiB |
+| CPU arrays at packing, 12 readbacks plus new packed output | 66.7 MiB | 66.7 MiB |
+| High detail first map build | 52.96 s | 27.47 s |
+| High detail peak allocated TFJS textures | 2,079.1 MiB | 1,636.8 MiB |
+
+The warm preview rebuild ranges were 4.07–4.41 s and 2.71–2.79 s. Median CPU packing and texture creation took 15.0 ms and 13.3 ms. Each preview build read back 57.1 MiB. Single samples of synchronous readback after a GPU fence took 561 ms and 214 ms, including TFJS decoding and array allocation. The High detail results are from one first load per revision of the 512 × 512 × 295 scan after the preview.
+
+The renderer measured 2.27 ms and 2.23 ms per frame in seven batches of 20 frames at the same 975 × 769 buffer size and startup camera pose.
+
+To repeat the rebuild comparison, run `npm run dev` for each revision in a fresh Chrome session and let the CTA preview finish loading. Use the settings above and take five readings from **Rendering → Rebuild**. Use **File → High detail** after the preview to repeat the detail load. The first-map result measures the map builder with a fresh shader cache for that scan. For the stage profile, time each shadow and distance stage in the TFJS WebGL context with `EXT_disjoint_timer_query_webgl2`. Sample the texture manager's `numBytesAllocated` after each `acquireTexture()` for the high-water mark. This counter covers TFJS-managed texture storage. It excludes the viewer's WebGL context, driver overhead, and JavaScript heap.
+
+Both CTA scans' packed textures matched byte for byte. On synthetic volumes, 144 mask comparisons and 192 radius comparisons matched the baseline across the direction groups, both sweep orders, and all four encodings. In 26 live frozen-ray comparisons with skipping off, the peaks matched and the largest winning-depth difference was 0.000008 mm. One diagonal cell ray reported a peak of 1 at 15.3243 mm and 81 fetches with skipping versus 163 with skipping off. A forced reverse-sweep failure retained the active map. The retry installed the replacement, and the TFJS tensor count and allocated texture bytes returned to zero.
+
+### Path shadow-map preprocessing
+
+The path sweep uses the minimum of the same four predecessor bounds to propagate and classify each vertex. It reads its current slice directly from the padded vertex texture and stores the shadow flag in the sign of the propagated bound. The value `-2` represents a shadowed zero, so the full normalized magnitude is preserved in one half-float value. Vertices at the sweep entry and transverse entry edges retain their input value and remain candidates for that sweep.
+
+After stacking the classified vertex slices, a single pass applies the seven-corner test to the cells. The reverse sweep uses the forward cell flags when sampling vertex values and includes those flags in its final cell pass. This removes the separate reverse hole texture and the TensorFlow.js mask combination and packing passes.
+
+The benchmarks used the same hardware and settings as the face profile above with **Shadow map → Paths** and the path implementation at `cb64d6e` as the baseline.
+
+| Measurement | Baseline | Optimized |
+| --- | ---: | ---: |
+| Preview first map build | 2.87 s | 2.36 s |
+| Preview warm rebuild, median of five | 2.05 s | 1.46 s |
+| Preview shadow stage GPU time, 12 direction groups | 1.07 s | 0.61 s |
+| Preview peak TFJS textures with input resident | 113.5 MiB | 94.4 MiB |
+| Preview peak TFJS textures including upload | 166.5 MiB | 166.5 MiB |
+| High detail first map build | 18.00 s | 13.09 s |
+| High detail peak TFJS textures including upload | 1,327.5 MiB | 1,327.5 MiB |
+
+The warm rebuild ranges were 1.99–2.30 s and 1.40–1.50 s. High detail timings are from one first load per version after the preview. In both versions, the full-build texture peak occurred in TensorFlow.js's input upload encoder. To reproduce the resident-input profile, call the WebGL backend's `getTexture(tensor.dataId)` on the normalized input before starting the stage timers and allocation sampling. For frame rendering, separate GPU timer samples at the same 975 × 769 drawing buffer measured 1.83 ms and 1.93 ms per frame.
+
+Both CTA scans produced byte-identical packed maps. The synthetic tests matched 180 masks and 240 distance arrays, including the near-zero half-float range and all four encodings. Across 26 live frozen-ray comparisons with skipping off, the peaks matched and the largest winning-depth difference was 0.000008 mm. A diagonal cell ray reported a peak of 1 at 15.3243 mm and 26 fetches with skipping versus 163 with skipping off. An injected failure during a reverse sweep retained the active map. The retry installed the replacement, and the TFJS tensor count and allocated texture bytes returned to zero.
+
 ## Research and credits
 
 MIPViewer is by Vasileios Xaralampidis. The [instructions for use](static/AI4HF-IFU-EN-MIPViewer.docx) describe its research and educational use. The repository includes the [shadow-map method notes](shadow_distance_methods.tex), [MIP rendering references](static/paper/references/), and [cardiac dataset source links](static/nifti/cardiac/source.txt).
