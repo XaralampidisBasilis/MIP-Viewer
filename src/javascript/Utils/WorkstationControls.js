@@ -167,9 +167,10 @@ export default class WorkstationControls
             context.drawImage(canvas, 0, 0)
             const viewport = canvas.getBoundingClientRect()
             context.scale(output.width / viewport.width, output.height / viewport.height)
-            const cube = elements['orientation-cube']
-            if (!cube.hidden)
+            for (const id of ['orientation-cube', 'ray-group-cube'])
             {
+                const cube = elements[id]
+                if (cube.hidden) continue
                 const rect = cube.getBoundingClientRect()
                 context.save()
                 context.globalAlpha = Number(getComputedStyle(cube).opacity)

@@ -1,6 +1,7 @@
 import Configs from './Configs'
 import { MAX_ENCODABLE_DISTANCES } from './Computes/Programs/ComputePackedDistanceTexture'
 import OrientationCube from './Utils/OrientationCube'
+import RayGroupCube from './Utils/RayGroupCube'
 import TraversalLegend from './Utils/TraversalLegend'
 import WorkstationControls from './Utils/WorkstationControls'
 
@@ -48,20 +49,24 @@ export default class GUI
         this.listeners = { signal }
         this.qualityButtons = Array.from(document.querySelectorAll('[data-quality]'))
         this.spaceButtons = Array.from(document.querySelectorAll('[data-space]'))
-        this.cameraButtons = Array.from(document.querySelectorAll('[data-camera]'))
+        this.cubeButtons = Array.from(document.querySelectorAll('[data-cube-overlay]'))
         this.legend = new TraversalLegend(this.elements, this.viewer, signal, () => experience.invalidate())
         this.orientation = new OrientationCube(this.elements['orientation-cube'], (normal, up, pointer) => {
-            experience.camera.align(normal, up)
+            experience.camera.animateAlignment(normal, up)
+            if (pointer) experience.canvas.focus({ preventScroll: true })
+        }, signal)
+        this.rayGroup = new RayGroupCube(this.elements['ray-group-cube'], (direction, pointer) => {
+            experience.camera.alignRayGroup(direction, experience.computes.volumeMap.dimensions)
             if (pointer) experience.canvas.focus({ preventScroll: true })
         }, signal)
         this.workstation = new WorkstationControls(experience, this.elements, this.legend)
         this.attachScans()
+        this.attachNavigation()
         this.attachRendering()
         this.attachDisplay()
         this.attachOverlays()
         this.attachDiagnostics()
         this.syncAcceleration()
-        this.syncNavigation()
     }
 
     listen(element, event, listener)
@@ -108,11 +113,11 @@ export default class GUI
         this.bindChoice('traversal', 'marchingMethod')
         this.listen('skipping-enabled', 'change', event => experience.setSkipping(event.target.checked))
         for (const size of Configs.BlockSizes)
-            elements['block-size'].add(new Option(`${size} × ${size} × ${size} cells`, size))
+            elements['block-size'].add(new Option(`${size} × ${size} × ${size}`, size))
         for (const encoding of Configs.DistanceVariations)
         {
             const { x, y, z } = MAX_ENCODABLE_DISTANCES[encoding]
-            elements['distance-encoding'].add(new Option(`${x} × ${y} × ${z} blocks`, encoding))
+            elements['distance-encoding'].add(new Option(`${x} × ${y} × ${z}`, encoding))
         }
         const { blockSize, shadowMapMethod, distanceVariation, errorTolerance } = experience.configs
         elements['block-size'].value = blockSize
@@ -123,15 +128,88 @@ export default class GUI
             this.listen(id, 'change', () => this.syncAcceleration())
         this.listen('shadow-tolerance', 'input', () => this.syncAcceleration())
         this.listen('time-map', 'click', () => experience.timeAcceleration(this.draftMap))
-        this.listen('reset-view', 'click', () => experience.world.startCameraFromViewer())
+    }
+
+    attachNavigation()
+    {
+        const { experience } = this
+        const { camera, canvas, world } = experience
+        this.listen('reset-view', 'click', () => world.startCameraFromViewer())
+        this.listen(canvas, 'keydown', event => {
+            if (!experience.scan || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+            switch (event.key)
+            {
+                case 'Home': world.startCameraFromViewer(); break
+                case '=':
+                case '+': camera.zoomBy(1.15); break
+                case '-': camera.zoomBy(1 / 1.15); break
+                default: return
+            }
+            event.preventDefault()
+        })
         for (const button of this.spaceButtons)
             this.listen(button, 'click', () => experience.configs.set('coordinateSpace', button.dataset.space))
-        for (const button of this.cameraButtons)
+        for (const button of this.cubeButtons)
             this.listen(button, 'click', () => {
-                experience.camera.setMode(button.dataset.camera)
-                this.syncNavigation()
-                if (button.dataset.camera === 'fly') experience.canvas.focus({ preventScroll: true })
+                const { cubeOverlay } = button.dataset
+                experience.configs.set('cubeOverlay', experience.configs.cubeOverlay === cubeOverlay ? 'none' : cubeOverlay)
             })
+    }
+
+    attachWindow()
+    {
+        const { elements, experience } = this
+        const { 'window-low': low, 'window-high': high, 'window-range': range } = elements
+        const track = range.querySelector('.window-track')
+        const shading = this.viewer.material.uniforms.u_shading.value
+        const setWindow = (floor, ceiling) => {
+            elements['window-low-value'].max = (ceiling - windowStep).toFixed(3)
+            elements['window-high-value'].min = (floor + windowStep).toFixed(3)
+            low.value = elements['window-low-value'].value = floor.toFixed(3)
+            high.value = elements['window-high-value'].value = ceiling.toFixed(3)
+            track.style.setProperty('--window-low', `${floor * 100}%`)
+            track.style.setProperty('--window-high', `${ceiling * 100}%`)
+            shading.window_low = floor
+            shading.window_high = ceiling
+            experience.invalidate()
+        }
+        const applyValue = (handle, number) => {
+            const { window_low: floor, window_high: ceiling } = shading
+            if (!Number.isFinite(number)) return setWindow(floor, ceiling)
+            const value = Math.round(number / windowStep) * windowStep
+            if (handle === low) setWindow(Number(Math.max(0, Math.min(ceiling - windowStep, value)).toFixed(3)), ceiling)
+            else setWindow(floor, Number(Math.min(1, Math.max(floor + windowStep, value)).toFixed(3)))
+        }
+        for (const handle of [low, high])
+        {
+            this.listen(handle, 'input', () => applyValue(handle, handle.valueAsNumber))
+            this.listen(handle.id + '-value', 'change', event => applyValue(handle, event.target.valueAsNumber))
+        }
+        const position = event => {
+            const { left, width } = track.getBoundingClientRect()
+            return (event.clientX - left) / width
+        }
+        let drag
+        this.listen(range, 'pointerdown', event => {
+            if (drag || !event.isPrimary || event.button !== 0 || low.matches(':disabled')) return
+            event.preventDefault()
+            const value = position(event)
+            const midpoint = (low.valueAsNumber + high.valueAsNumber) / 2
+            const handle = value < midpoint ? low : high
+            drag = { pointerId: event.pointerId, handle }
+            handle.focus({ preventScroll: true })
+            applyValue(handle, value)
+        })
+        this.listen(document, 'pointermove', event => {
+            if (event.pointerId !== drag?.pointerId) return
+            if (event.buttons) applyValue(drag.handle, position(event))
+            else drag = null
+        })
+        for (const eventName of ['pointerup', 'pointercancel'])
+            this.listen(document, eventName, event => {
+                if (event.pointerId === drag?.pointerId) drag = null
+            })
+        this.listen(window, 'blur', () => { drag = null })
     }
 
     attachDisplay()
@@ -140,33 +218,7 @@ export default class GUI
         for (const name of Configs.Colormaps) elements.palette.add(new Option(name[0].toUpperCase() + name.slice(1), name))
         elements.palette.value = experience.configs.colormap
         this.bindChoice('palette', 'colormap')
-        const shading = this.viewer.material.uniforms.u_shading.value
-        const setWindow = (floor, ceiling) => {
-            const lowMax = (ceiling - windowStep).toFixed(3)
-            const highMin = (floor + windowStep).toFixed(3)
-            elements['window-low'].max = elements['window-low-value'].max = lowMax
-            elements['window-high'].min = elements['window-high-value'].min = highMin
-            elements['window-low'].value = elements['window-low-value'].value = floor.toFixed(3)
-            elements['window-high'].value = elements['window-high-value'].value = ceiling.toFixed(3)
-            shading.window_low = floor
-            shading.window_high = ceiling
-            experience.invalidate()
-        }
-        for (const side of ['low', 'high'])
-        {
-            for (const [id, event] of [['window-' + side, 'input'], ['window-' + side + '-value', 'change']])
-            {
-                this.listen(id, event, () => {
-                    const input = elements[id]
-                    const number = input.valueAsNumber
-                    if (!Number.isFinite(number)) return setWindow(shading.window_low, shading.window_high)
-                    const value = Math.max(Number(input.min), Math.min(Number(input.max), Math.round(number / windowStep) * windowStep))
-                    if (side === 'low') setWindow(value, shading.window_high)
-                    else setWindow(shading.window_low, value)
-                })
-            }
-        }
-        this.listen('reset-window', 'click', () => setWindow(0, 1))
+        this.attachWindow()
         this.listen('motion-quality', 'change', event => {
             experience.motionQuality = event.target.checked
             experience.invalidate()
@@ -189,7 +241,6 @@ export default class GUI
     {
         this.bindCheck('hide-projection', 'projectionVisible', true)
         this.bindCheck('volume-box', 'volumeBoxVisible')
-        this.bindCheck('show-orientation', 'orientationVisible')
         this.bindCheck('candidate-blocks', 'candidateBlocksVisible')
         this.bindCheck('show-ray', 'rayInspectionVisible')
     }
@@ -288,15 +339,18 @@ export default class GUI
     syncViewer()
     {
         const { elements, experience } = this
-        const { coordinateSpace, marchingMethod } = experience.configs
+        const { coordinateSpace, marchingMethod, cubeOverlay } = experience.configs
         for (const button of this.spaceButtons)
             button.setAttribute('aria-pressed', String(button.dataset.space === coordinateSpace))
         elements['volume-space'].textContent = coordinateSpace === 'grid' ? 'Grid (unit voxel spacing)' : 'World (physical voxel spacing)'
         elements.traversal.value = marchingMethod
         this.syncCandidateStatus()
-        elements['orientation-status'].hidden = Boolean(experience.computes.volumeMap?.patientOrientation)
-        elements['orientation-status'].textContent = 'Patient orientation is unavailable for this scan.'
-        elements['show-orientation'].disabled = !experience.computes.volumeMap?.patientOrientation
+        const hasPatientOrientation = Boolean(experience.computes.volumeMap?.patientOrientation)
+        elements['orientation-status'].hidden = hasPatientOrientation
+        elements['cube-overlay-orientation'].disabled = !hasPatientOrientation
+        elements['cube-overlay-ray-group'].disabled = false
+        for (const button of this.cubeButtons)
+            button.setAttribute('aria-pressed', String(!button.disabled && button.dataset.cubeOverlay === cubeOverlay))
         this.syncAcceleration()
     }
 
@@ -307,27 +361,19 @@ export default class GUI
             viewer.hasCandidateMap ? '' : 'Unavailable until a map has been built.'
     }
 
-    syncNavigation()
-    {
-        const { mode } = this.experience.camera
-        for (const button of this.cameraButtons)
-            button.setAttribute('aria-pressed', String(button.dataset.camera === mode))
-        this.elements['navigation-help'].textContent = mode === 'fly'
-            ? 'Drag to look · WASD to move · R/F to rise or descend · Q/E to roll'
-            : 'Drag to orbit · Scroll or pinch to zoom · Right-drag to pan'
-    }
-
     updateViewport()
     {
         const { experience, viewer } = this
+        const { cubeOverlay } = experience.configs
         if (this.projectionClipped !== viewer.projectionClipped)
         {
             this.projectionClipped = viewer.projectionClipped
             this.syncCandidateStatus()
             this.syncAcceleration()
         }
-        this.orientation.update(experience.camera.instance, experience.computes.volumeMap,
-            experience.configs.orientationVisible, document.documentElement.dataset.theme)
+        const theme = document.documentElement.dataset.theme
+        this.orientation.update(experience.camera.instance, experience.computes.volumeMap, cubeOverlay === 'orientation', theme)
+        this.rayGroup.update(experience.camera.instance, viewer.material.uniforms.u_ray.value, cubeOverlay === 'ray-group', theme)
         this.legend.sync()
     }
 
@@ -411,7 +457,7 @@ export default class GUI
         this.setMapTiming()
         for (const id of ['window-fields', 'settings-fields', 'reset-view', 'capture-view', 'fullscreen-toggle', 'fps-toggle', 'open-volume-parameters'])
             elements[id].disabled = false
-        for (const button of [...this.spaceButtons, ...this.cameraButtons]) button.disabled = false
+        for (const button of this.spaceButtons) button.disabled = false
         this.syncViewer()
     }
 

@@ -65,7 +65,6 @@ export default class Experience
             this.motionUntil = performance.now() + settleTime
             this.invalidate()
         })
-        this.camera.on('input', () => this.invalidate())
         canvas.addEventListener('webglcontextlost', () => {
             this.gui.setState('WebGL context lost. Reload the viewer.', 'error')
             this.measureFPS = false
@@ -241,33 +240,27 @@ export default class Experience
     {
         this.uniformsDirty = true
         if (!this.destroyed && this.scan && !this.frameRequest)
-            this.frameRequest = requestAnimationFrame(time => this.draw(time))
+            this.frameRequest = requestAnimationFrame(() => this.draw())
     }
 
-    draw(time)
+    draw()
     {
         this.frameRequest = 0
         if (this.context.isContextLost()) return
 
         const now = performance.now()
-        const delta = Math.min((time - (this.cameraFrameTime ?? time - 1000 / 60)) / 1000, 1 / 30)
-        this.cameraFrameTime = time
-        const cameraMoved = this.camera.update(delta)
-        if (cameraMoved)
-        {
-            this.uniformsDirty = true
-            this.motionUntil = now + settleTime
-        }
+        if (this.camera.updateAlignment(now)) this.uniformsDirty = true
+        const turning = Boolean(this.camera.alignment)
         const moving = now < this.motionUntil
-        const reduced = moving && this.motionQuality
+        const reduced = (moving || turning) && this.motionQuality
         this.renderViewport(reduced)
         this.recordFrame(performance.now())
 
-        if ((this.measureFPS || cameraMoved) && !this.frameRequest)
-            this.frameRequest = requestAnimationFrame(next => this.draw(next))
+        if ((this.measureFPS || turning) && !this.frameRequest)
+            this.frameRequest = requestAnimationFrame(() => this.draw())
 
         clearTimeout(this.idleTimer)
-        if (moving || !this.measureFPS)
+        if (!turning && (moving || !this.measureFPS))
         {
             this.idleTimer = setTimeout(() => {
                 if (moving) this.invalidate()

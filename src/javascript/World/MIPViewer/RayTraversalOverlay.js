@@ -1,22 +1,22 @@
-import { BufferGeometry, Group, Points, PointsMaterial, Vector2 } from 'three'
+import { BufferGeometry, Color, Group, Points, PointsMaterial, Vector2 } from 'three'
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import RayCapture from './RayCapture'
 
 const chooseRay = 'Select ray, then click the viewport. Orbit to inspect the path from the side.'
-const skipped = 1
-const candidate = 2
-const cell = 3
-const rayColor = '#e8e3e2'
+const rayColor = '#ffffff'
 const skipColor = '#53c9f4'
+const candidateColor = '#ffbd57'
+const pathColors = new Map([rayColor, candidateColor, skipColor].map(color => [color, new Color(color).toArray()]))
+const boundaryTolerance = 1e-5 // In render-grid units.
 const boxEdges = [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3],
     [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]]
 
-function appendBlockBox(positions, lower, upper, blockSize, dimensions)
+function appendBlockBox(positions, coords, blockSize, dimensions)
 {
-    const lo = lower.map(value => Math.max(0, value * blockSize - 0.5))
-    const hi = upper.map((value, axis) => Math.min(dimensions[axis], (value + 1) * blockSize - 0.5))
+    const lo = coords.map(value => Math.max(0, value * blockSize - 0.5))
+    const hi = coords.map((value, axis) => Math.min(dimensions[axis], (value + 1) * blockSize - 0.5))
     if (lo.some((value, axis) => value >= hi[axis])) return
 
     const corners = Array.from({ length: 8 }, (_, corner) => lo.map((value, axis) =>
@@ -24,7 +24,7 @@ function appendBlockBox(positions, lower, upper, blockSize, dimensions)
     for (const [a, b] of boxEdges) positions.push(...corners[a], ...corners[b])
 }
 
-function appendShadowedOutline(positions, event, ray, blockSize, dimensions, mapDimensions)
+function appendShadowedOutline(positions, event, ray, blockSize, dimensions, mapDimensions, useBox)
 {
     const coords = Array.from(event.coords)
     if (coords.some((value, axis) => value < 0 || value >= mapDimensions[axis])) return
@@ -49,7 +49,8 @@ function appendShadowedOutline(positions, event, ray, blockSize, dimensions, map
         return result
     }
     const edge = (from, to) => {
-        if (from.some((value, i) => value !== to[i])) positions.push(...point(from), ...point(to))
+        const a = point(from), b = point(to)
+        if (a.some((value, i) => value !== b[i])) positions.push(...a, ...b)
     }
     const cap = (width, height, depth) => {
         edge([0, 0, depth], [width, 0, depth])
@@ -62,9 +63,20 @@ function appendShadowedOutline(positions, event, ray, blockSize, dimensions, map
     // Radius r therefore proves a stepped region through layer r - 1 in the frozen octant.
     const maxWidth = remaining[u] + 1
     const maxHeight = remaining[v] + 1
+    const farWidth = Math.min(layers, maxWidth)
+    const farHeight = Math.min(layers, maxHeight)
+    if (useBox)
+    {
+        cap(farWidth, farHeight, 0)
+        cap(farWidth, farHeight, layers)
+        for (const [x, y] of [[0, 0], [farWidth, 0], [0, farHeight], [farWidth, farHeight]])
+            edge([x, y, 0], [x, y, layers])
+        return
+    }
+
     const lastGrowth = Math.max(remaining[u], remaining[v])
     cap(1, 1, 0)
-    cap(Math.min(layers, maxWidth), Math.min(layers, maxHeight), layers)
+    cap(farWidth, farHeight, layers)
     edge([0, 0, 0], [0, 0, layers])
     for (let layer = 0; layer < Math.min(layers, lastGrowth + 1); layer++)
     {
@@ -90,19 +102,19 @@ function appendShadowedOutline(positions, event, ray, blockSize, dimensions, map
     }
 }
 
-function depthLabel(depth)
+function formatPeak(ray)
 {
-    return depth === null ? '—' : `${depth.toFixed(3)} mm`
+    return ray.peak.toFixed(6)
 }
 
 function drawProfile(canvas, profile, ray)
 {
     const context = canvas.getContext('2d')
-    if (!context) return
+    if (!context) throw new Error('Could not draw the ray intensity profile.')
     const { values, start, end } = profile
     const { width, height } = canvas
     const left = 42, right = width - 12, top = 18, bottom = height - 20
-    const x = depth => left + (depth - start) / (end - start) * (right - left)
+    const x = depth => end > start ? left + (depth - start) / (end - start) * (right - left) : left
     const y = value => bottom - Math.max(0, Math.min(1, value)) * (bottom - top)
     context.clearRect(0, 0, width, height)
     context.font = '19px system-ui'
@@ -115,10 +127,10 @@ function drawProfile(canvas, profile, ray)
     context.rect(left, top, right - left, bottom - top)
     context.clip()
     context.fillStyle = 'rgba(83, 201, 244, .25)'
-    for (const event of ray.events)
+    for (const visit of ray.blockVisits)
     {
-        if (event.type !== skipped) continue
-        const a = x(ray.depthAt(event.start)), b = x(ray.depthAt(event.end))
+        if (!visit.shadowed || visit.end <= visit.start) continue
+        const a = x(ray.depthAt(visit.start)), b = x(ray.depthAt(visit.end))
         context.fillRect(Math.min(a, b), top, Math.abs(b - a), bottom - top)
     }
     context.strokeStyle = '#d9dfd7'
@@ -136,14 +148,18 @@ function drawProfile(canvas, profile, ray)
     context.strokeRect(left, top, right - left, bottom - top)
     if (ray.winner)
     {
+        const peakX = Math.min(right, Math.max(left, x(ray.depth)))
+        const peakY = y(ray.peak)
         context.fillStyle = '#ff88a1'
         context.strokeStyle = '#381f2b'
         context.lineWidth = 2
         context.beginPath()
-        context.arc(Math.min(right, Math.max(left, x(ray.depth))), y(ray.peak), 7, 0, Math.PI * 2)
+        context.arc(peakX, peakY, 7, 0, Math.PI * 2)
         context.fill()
         context.stroke()
+        return { x: peakX / width, y: peakY / height }
     }
+    return null
 }
 
 export default class RayTraversalOverlay
@@ -160,6 +176,26 @@ export default class RayTraversalOverlay
         const { canvas, abort } = experience
         const { 'select-ray': select, 'clear-ray': clear, 'toggle-ray-results': toggle } = this.elements
         const options = { signal: abort.signal }
+        const { 'profile-mip-point': point, 'profile-mip-details': details } = this.elements
+        point.addEventListener('pointerenter', event => {
+            if (event.pointerType === 'mouse' && !this.peakDetailsPinned) this.setPeakDetails(true)
+        }, options)
+        point.addEventListener('pointerleave', () => {
+            if (!this.peakDetailsPinned) this.setPeakDetails(false)
+        }, options)
+        point.addEventListener('click', () => {
+            const pinned = !this.peakDetailsPinned
+            this.setPeakDetails(pinned, pinned)
+        }, options)
+        point.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || details.hidden) return
+            event.preventDefault()
+            this.setPeakDetails(false)
+        }, options)
+        document.addEventListener('pointerdown', event => {
+            if (!details.hidden && !point.contains(event.target) && !details.contains(event.target))
+                this.setPeakDetails(false)
+        }, options)
 
         select.addEventListener('click', () => this.setSelecting(!this.selecting), options)
         clear.addEventListener('click', () => {
@@ -167,6 +203,12 @@ export default class RayTraversalOverlay
             select.focus()
         }, options)
         toggle.addEventListener('click', () => this.setResultsExpanded(toggle.getAttribute('aria-expanded') === 'false'), options)
+        this.elements['skipped-region-shape'].addEventListener('change', () => {
+            if (this.dirty || this.result?.state !== 1) return
+            this.clearGeometry()
+            this.drawGeometry(this.result)
+            this.experience.invalidate()
+        }, options)
         canvas.addEventListener('pointerdown', event => {
             if (!this.selecting || !event.isPrimary || event.button !== 0 || this.experience.loading) return
             event.preventDefault()
@@ -239,6 +281,7 @@ export default class RayTraversalOverlay
         toggle.setAttribute('aria-label', label)
         toggle.title = label
         toggle.textContent = expanded ? '▸' : '◂'
+        if (!expanded) this.setPeakDetails(false)
     }
 
     update()
@@ -252,7 +295,8 @@ export default class RayTraversalOverlay
             this.result = this.capture.capture(this.selection)
             if (this.result.state === 1)
             {
-                this.draw(this.result)
+                this.drawGeometry(this.result)
+                this.showSummary(this.result)
                 try
                 {
                     this.showProfile(this.capture.profile(this.result))
@@ -260,7 +304,8 @@ export default class RayTraversalOverlay
                 catch (error)
                 {
                     const message = this.elements['ray-profile-unavailable']
-                    message.textContent = error.message || 'Could not sample the ray intensity profile.'
+                    const reason = error.message || 'Could not sample the ray intensity profile.'
+                    message.textContent = this.result.winner ? `${reason} MIP value ${formatPeak(this.result)}` : reason
                     message.hidden = false
                 }
             }
@@ -275,64 +320,81 @@ export default class RayTraversalOverlay
         this.sync()
     }
 
-    draw(ray)
+    drawGeometry(ray)
     {
         const { dimensions } = this.viewer.computes.volumeMap
         const local = position => position.divide(dimensions).addScalar(-0.5)
         const at = distance => local(ray.pointAt(distance))
         const endpoints = [at(ray.start), at(ray.end)]
-        const span = endpoints.flatMap(point => point.toArray())
-        const skips = [], shadowedOutlines = [], candidateBoxes = [], markers = []
-        const skipIntersections = new Set()
+        const shadowedOutlines = [], candidateBoxes = [], spans = []
+        const intersections = new Set()
         const visited = new Set()
         const blockSize = this.viewer.material.defines.BLOCK_SIZE
         const gridSize = dimensions.toArray()
         const mapDimensions = this.viewer.computes.distanceMap?.dimensions.toArray()
-        for (const event of ray.events)
+        const useBox = this.elements['skipped-region-shape'].value === 'box'
+        const addSpan = (start, end, color) => {
+            if (end <= start) return
+            const previous = spans.at(-1)
+            if (previous?.color === color && previous.end === start) previous.end = end
+            else spans.push({ start, end, color })
+        }
+        // Join nearly coincident edges and draw each stretch once. White fills any
+        // portion of the ray that has no captured block classification.
+        let covered = ray.start
+        for (const visit of ray.blockVisits)
         {
-            if (event.type === skipped)
+            if (visit.end <= visit.start) continue
+            const start = visit.start <= covered + boundaryTolerance ? covered : visit.start
+            const end = visit.end >= ray.end - boundaryTolerance ? ray.end : visit.end
+            if (end <= start) continue
+            addSpan(covered, start, rayColor)
+            addSpan(start, end, visit.shadowed ? skipColor : candidateColor)
+            covered = end
+            if (start !== ray.start) intersections.add(start)
+            if (end !== ray.end) intersections.add(end)
+
+            if (visit.shadowed)
             {
-                if (event.end <= event.start) continue
-                skips.push(...at(event.start), ...at(event.end))
-                skipIntersections.add(event.start)
-                skipIntersections.add(event.end)
-                if (mapDimensions) appendShadowedOutline(shadowedOutlines, event, ray, blockSize, gridSize, mapDimensions)
-            }
-            else if (event.type === candidate)
-            {
-                const key = event.coords.join(',')
-                if (visited.has(key) || event.end <= event.start) continue
-                visited.add(key)
-                appendBlockBox(candidateBoxes, event.coords, event.coords, blockSize, gridSize)
+                if (mapDimensions) appendShadowedOutline(shadowedOutlines, visit, ray, blockSize, gridSize, mapDimensions, useBox)
             }
             else
             {
-                const distance = event.type === cell ? (event.start + event.end) / 2 : event.start
-                markers.push(at(distance))
+                const key = visit.coords.join(',')
+                if (visited.has(key)) continue
+                visited.add(key)
+                appendBlockBox(candidateBoxes, visit.coords, blockSize, gridSize)
             }
+        }
+        addSpan(covered, ray.end, rayColor)
+
+        const path = [], colors = []
+        for (const { start, end, color } of spans)
+        {
+            path.push(...at(start), ...at(end))
+            const rgb = pathColors.get(color)
+            colors.push(...rgb, ...rgb)
         }
 
         this.addLines(shadowedOutlines, skipColor, 1.5, 3, 0.8)
-        this.addLines(candidateBoxes, '#ffbd57', 1.4, 3)
-        this.addLines(span, rayColor, 1.5, 4)
-        this.addLines(skips, skipColor, 3, 5)
-        this.addPoints(markers, rayColor, 3, 6)
-        const intersections = Array.from(skipIntersections, at)
-        this.addPoints(intersections, '#211d20', 8, 7)
-        this.addPoints(intersections, skipColor, 5, 8)
-        this.addPoints(endpoints, '#211d20', 11, 9)
-        this.addPoints(endpoints, rayColor, 8, 10)
+        this.addLines(candidateBoxes, candidateColor, 1.4, 3)
+        this.addLines(path, rayColor, 2, 4, 1, colors)
+        const points = Array.from(intersections, at)
+        this.addPoints(points, '#211d20', 8, 5)
+        this.addPoints(points, rayColor, 5, 6)
+        this.addPoints(endpoints, '#211d20', 11, 7)
+        this.addPoints(endpoints, rayColor, 8, 8)
         if (ray.winner)
         {
             const winner = local(ray.winner.clone())
-            this.addPoints([winner], '#371f2a', 14, 11)
-            this.addPoints([winner], '#ff88a1', 10, 12)
+            this.addPoints([winner], '#371f2a', 14, 9)
+            this.addPoints([winner], '#ff88a1', 10, 10)
         }
+    }
 
+    showSummary(ray)
+    {
         const elements = this.elements
-        elements['ray-peak'].textContent = ray.peak.toFixed(6)
-        elements['ray-winner-dot'].hidden = !ray.winner
-        elements['ray-depth'].textContent = depthLabel(ray.depth)
         elements['ray-cells'].textContent = ray.cells
         elements['ray-traces'].textContent = ray.traces
         elements['ray-blocks'].textContent = ray.blocks
@@ -342,16 +404,19 @@ export default class RayTraversalOverlay
         const notes = []
         if (!ray.winner) notes.push('No positive winner was found.')
         else if (ray.tied) notes.push('Equal maxima were found along this ray.')
-        if (ray.events.length < ray.eventCount)
-            notes.push(`Showing ${ray.events.length} of ${ray.eventCount} visits. MIP value and counts cover the full march.`)
+        if (ray.blockVisits.length < ray.blockVisitCount)
+            notes.push(`Showing ${ray.blockVisits.length} of ${ray.blockVisitCount} block visits. MIP value and counts cover the full march.`)
         this.status = notes.join(' ')
     }
 
-    addLines(positions, color, linewidth, order, opacity = 0.9)
+    addLines(positions, color, linewidth, order, opacity = 0.9, colors)
     {
         if (!positions.length) return
         const geometry = new LineSegmentsGeometry().setPositions(positions)
-        const material = new LineMaterial({ color, linewidth, transparent: true, opacity, depthTest: false, depthWrite: false })
+        if (colors) geometry.setColors(colors)
+        const material = new LineMaterial({
+            color, linewidth, vertexColors: Boolean(colors), transparent: true, opacity, depthTest: false, depthWrite: false,
+        })
         const lines = new LineSegments2(geometry, material)
         lines.renderOrder = order
         this.group.add(lines)
@@ -376,14 +441,30 @@ export default class RayTraversalOverlay
     showProfile(profile)
     {
         const elements = this.elements
-        drawProfile(elements['ray-profile'], profile, this.result)
+        const peak = drawProfile(elements['ray-profile'], profile, this.result)
+        elements['profile-mip-point'].hidden = !peak
+        if (peak)
+        {
+            const chart = elements['profile-chart']
+            chart.style.setProperty('--peak-x', `${peak.x * 100}%`)
+            chart.style.setProperty('--peak-y', `${peak.y * 100}%`)
+            chart.classList.toggle('details-below', peak.y < 0.3)
+            elements['profile-mip-details'].textContent = formatPeak(this.result)
+        }
         elements['profile-panel'].hidden = false
         elements['profile-start'].textContent = profile.start.toFixed(2)
         elements['profile-end'].textContent = profile.end.toFixed(2)
         this.profile = profile
     }
 
-    resetDisplay()
+    setPeakDetails(open, pinned = false)
+    {
+        this.peakDetailsPinned = pinned
+        this.elements['profile-mip-details'].hidden = !open
+        this.elements['profile-mip-point'].setAttribute('aria-expanded', String(open))
+    }
+
+    clearGeometry()
     {
         for (const child of [...this.group.children])
         {
@@ -391,8 +472,15 @@ export default class RayTraversalOverlay
             child.material.dispose()
             this.group.remove(child)
         }
+    }
+
+    resetDisplay()
+    {
+        this.clearGeometry()
         this.result = null
         this.profile = null
+        this.setPeakDetails(false)
+        this.elements['profile-mip-point'].hidden = true
         this.elements['profile-panel'].hidden = true
         this.elements['ray-profile-unavailable'].hidden = true
     }

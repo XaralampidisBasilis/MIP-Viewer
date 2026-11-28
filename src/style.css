@@ -140,6 +140,7 @@ button[aria-pressed="true"], button[aria-expanded="true"] {
 .menu-panel button { display: block; width: 100%; padding: 5px 9px; border: 0; background: transparent; color: var(--text); font-size: 12px; text-align: left; }
 .menu-panel button:hover:not(:disabled), .menu-panel button[aria-pressed="true"], .menu-panel button[aria-current="true"] { background: var(--selection); }
 .menu-panel button:focus-visible { outline-offset: -2px; }
+.menu-panel .field-note { max-width: 180px; padding: 5px 9px; }
 .menu-group + .menu-group, .menu-panel > button + .menu-group { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
 .viewport {
     position: relative;
@@ -179,34 +180,19 @@ body:has(.viewport-expanded) { overflow: hidden; }
 }
 .viewport-actions button:hover:not(:disabled) { border-color: #c0cdd8; background: #39343b; color: #fff; }
 .viewport-actions button:focus-visible { outline-color: #c0cdd8; }
-.navigation-actions, .fly-actions { left: 8px; right: auto; }
-.fly-actions { top: 48px; }
-.navigation-actions button, .fly-actions button {
+.navigation-actions { left: 8px; right: auto; }
+.navigation-actions button {
     width: auto;
     padding-inline: 9px;
     font: 600 12px "Segoe UI", sans-serif;
 }
-.navigation-actions button[aria-pressed="true"] { border-color: #96bccf; background: #294b69; color: white; }
-#patient-view {
-    position: absolute;
-    left: 94px;
-    bottom: 8px;
-    max-width: calc(100% - 102px);
-    min-height: 30px;
-    padding: 4px 6px;
-    border: 1px solid #6b6570;
-    border-radius: 4px;
-    background: #28242a;
-    color: #ece8ee;
-    font: 12px "Segoe UI", sans-serif;
-}
-#orientation-control[hidden] + #patient-view { left: 8px; }
 .capture-icon { width: 20px; height: 20px; }
-#orientation-control { position: absolute; left: 8px; bottom: 8px; width: 84px; height: 84px; pointer-events: none; }
-#orientation-cube { display: block; width: 100%; height: 100%; opacity: 0.8; }
-#orientation-control button { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; pointer-events: auto; }
-#orientation-control button:hover, #orientation-control button:focus-visible { background: rgb(216 230 244 / 24%); }
-:root[data-theme="dark"] #orientation-cube { opacity: 1; }
+.viewport-overlays { position: absolute; inset: auto 8px 8px; display: flex; justify-content: flex-end; align-items: end; gap: 8px; pointer-events: none; }
+:is(#orientation-control, #ray-group-control) { position: relative; top: 4px; flex: 0 1 160px; min-width: 0; aspect-ratio: 1; margin-inline-end: auto; }
+:is(#orientation-cube, #ray-group-cube) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0.8; }
+:is(#orientation-control, #ray-group-control) button { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; pointer-events: auto; }
+:is(#orientation-control, #ray-group-control) button:is(:hover, :focus-visible) { background: rgb(216 230 244 / 24%); }
+:root[data-theme="dark"] :is(#orientation-cube, #ray-group-cube) { opacity: 1; }
 
 .workstation-status {
     grid-area: status;
@@ -282,8 +268,7 @@ progress { width: min(175px, 100%); height: 6px; accent-color: var(--accent); }
     --ruler-height: clamp(100px, calc(100dvh - 180px), 250px);
     --ruler-width: 9px;
     --ruler-gap: 11px;
-    position: absolute;
-    inset: auto 6px 10px auto;
+    flex: none;
     margin: 0;
     padding: 12px 6px;
     background: var(--stage);
@@ -368,8 +353,6 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.55; }
 }
 @media (pointer: coarse) {
     .viewport-actions button { width: 44px; height: 44px; }
-    .navigation-actions button, .fly-actions button { width: auto; min-width: 44px; }
-    .fly-actions { top: 58px; }
-    #patient-view { min-height: 40px; }
+    .navigation-actions button { width: auto; min-width: 44px; }
     .menu-bar summary, .menu-panel button, .workstation-status button { min-height: 36px; }
 }

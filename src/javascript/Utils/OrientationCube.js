@@ -1,19 +1,12 @@
 import { Matrix3, Quaternion, Vector3 } from 'three'
+import { cubePalette } from './CubePalette'
 
 const directions = ['L', 'R', 'P', 'A', 'I', 'S']
 const viewNames = ['left', 'right', 'posterior', 'anterior', 'inferior', 'superior']
-const lightPalette = {
-    faces: ['#3b383b', '#484549', '#575357'],
-    outline: '#302d30',
-    label: '#dad4d8',
-}
-const darkPalette = {
-    faces: ['rgba(151,164,180,.14)', 'rgba(151,164,180,.22)', 'rgba(151,164,180,.33)'],
-    outline: 'rgba(166,180,196,.23)',
-    label: '#c8d1dc',
-}
 const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
-const scale = 82 / Math.sqrt(3)
+const size = 104
+const halfSize = size / 2
+const scale = 20
 
 export default class OrientationCube
 {
@@ -22,6 +15,7 @@ export default class OrientationCube
         this.canvas = canvas
         this.control = canvas.parentElement
         this.context = canvas.getContext('2d')
+        this.context?.scale(canvas.width / size, canvas.height / size)
         this.rotation = new Quaternion()
         this.buttons = directions.map((label, index) =>
         {
@@ -72,7 +66,7 @@ export default class OrientationCube
 
     update(camera, volume, visible, theme)
     {
-        const palette = theme === 'dark' ? darkPalette : lightPalette
+        const palette = cubePalette(theme)
         const changedVolume = this.volume !== volume
         if (changedVolume) this.setVolume(volume)
         const wasHidden = this.canvas.hidden
@@ -89,22 +83,22 @@ export default class OrientationCube
         const screen = point =>
         {
             const { x, y } = project(point)
-            return [96 + x * scale, 96 - y * scale]
+            return [halfSize + x * scale, halfSize - y * scale]
         }
 
         const ctx = this.context
-        ctx.clearRect(0, 0, 192, 192)
+        ctx.clearRect(0, 0, size, size)
         ctx.lineJoin = 'round'
-        ctx.lineWidth = 2.5
+        ctx.lineWidth = 1.05
         ctx.strokeStyle = palette.outline
-        ctx.font = '650 42px system-ui'
+        ctx.font = '650 17.5px system-ui'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         for (const face of this.faces) face.button.hidden = !faces.includes(face)
         for (const face of faces)
         {
             const polygon = face.points.map(screen)
-            face.button.style.clipPath = `polygon(${polygon.map(([x, y]) => `${x / 192 * 100}% ${y / 192 * 100}%`).join(', ')})`
+            face.button.style.clipPath = `polygon(${polygon.map(([x, y]) => `${x / size * 100}% ${y / size * 100}%`).join(', ')})`
             ctx.beginPath()
             ctx.moveTo(...polygon[0])
             for (const point of polygon.slice(1)) ctx.lineTo(...point)
@@ -112,8 +106,8 @@ export default class OrientationCube
             ctx.fillStyle = palette.faces[face.axis]
             ctx.fill()
             ctx.stroke()
-            const right = project(face.right).multiplyScalar(scale / 48)
-            const up = project(face.up).multiplyScalar(scale / 48)
+            const right = project(face.right)
+            const up = project(face.up)
             ctx.save()
             ctx.transform(right.x, -right.y, -up.x, up.y, ...screen(face.center))
             ctx.fillStyle = palette.label

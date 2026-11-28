@@ -42,7 +42,4 @@ cell.terminated = true;
 stats.num_cells += 1;
 #endif
 
-#ifdef RAY_CAPTURE
-captureCell(cell.entry_distance, cell.exit_distance);
-#endif
 

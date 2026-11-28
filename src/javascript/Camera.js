@@ -1,10 +1,10 @@
-import { MathUtils, OrthographicCamera, Vector3 } from 'three'
+import { MathUtils, Matrix4, OrthographicCamera, Quaternion, Vector3 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import Experience from './Experience'
 import EventEmitter from './Utils/EventEmitter'
-import FlyNavigation from './Utils/FlyNavigation'
 
 const frameDirection = new Vector3(1, 1, 1).normalize()
+const alignmentDuration = 400
 
 export default class Camera extends EventEmitter
 {
@@ -21,13 +21,15 @@ export default class Camera extends EventEmitter
         this.setZoomLimits(1)
         scene.add(this.instance)
         this.resize()
+        const interruptAlignment = () => this.interruptAlignment()
+        canvas.addEventListener('pointerdown', interruptAlignment, { capture: true, signal: abort.signal })
+        canvas.addEventListener('wheel', interruptAlignment, { capture: true, passive: true, signal: abort.signal })
         canvas.addEventListener('pointerdown', () => canvas.focus({ preventScroll: true }), { signal: abort.signal })
         canvas.addEventListener('pointermove', event => {
             // OrbitControls filters small changes in world units. Render fine drags at high zoom too.
-            if (this.mode === 'orbit' && (event.pointerType === 'touch' || canvas.hasPointerCapture(event.pointerId)))
+            if (event.pointerType === 'touch' || canvas.hasPointerCapture(event.pointerId))
                 this.trigger('motion')
         }, { signal: abort.signal })
-        this.mode = 'orbit'
         this.bindControls(new Vector3())
     }
 
@@ -36,52 +38,21 @@ export default class Camera extends EventEmitter
         return this.controls.target
     }
 
-    setMode(mode)
-    {
-        if (mode === this.mode) return
-        const camera = this.instance
-        const forward = camera.getWorldDirection(new Vector3())
-        const depth = this.center.clone().sub(camera.position).dot(forward)
-        const target = camera.position.clone().addScaledVector(forward, depth)
-        this.mode = mode
-        if (mode === 'fly') this.moveToFront()
-        else
-        {
-            // Keep the same screen center while restoring a full-volume orbit.
-            const distance = this.size.length() + target.distanceTo(this.center)
-            camera.position.copy(target).addScaledVector(forward, -distance)
-        }
-        this.bindControls(target)
-        this.trigger('change')
-    }
-
     bindControls(target)
     {
+        this.alignment = null
         this.controls?.dispose()
         const { instance, canvas, minZoom, maxZoom } = this
-        if (this.mode === 'fly')
-        {
-            this.controls = new FlyNavigation(instance, canvas, {
-                minZoom, maxZoom, extent: this.size.length(),
-                onChange: () => this.trigger('motion'),
-                onInput: () => this.trigger('input'),
-            })
-        }
-        else
-        {
-            const orbit = new OrbitControls(instance, canvas)
-            orbit.target.copy(target)
-            orbit.minZoom = minZoom
-            orbit.maxZoom = maxZoom
-            orbit.rotateSpeed = 0.42
-            orbit.zoomSpeed = 0.7
-            orbit.zoomToCursor = true
-            orbit.update()
-            orbit.addEventListener('change', () => this.trigger('motion'))
-            orbit.addEventListener('start', () => this.trigger('input'))
-            orbit.addEventListener('end', () => this.trigger('input'))
-            this.controls = orbit
-        }
+        const orbit = new OrbitControls(instance, canvas)
+        orbit.target.copy(target)
+        orbit.minZoom = minZoom
+        orbit.maxZoom = maxZoom
+        orbit.rotateSpeed = 0.42
+        orbit.zoomSpeed = 0.7
+        orbit.zoomToCursor = true
+        orbit.update()
+        orbit.addEventListener('change', () => this.trigger('motion'))
+        this.controls = orbit
     }
 
     frameBounds(center, size, displayScale, orientation)
@@ -104,7 +75,6 @@ export default class Camera extends EventEmitter
         camera.position.copy(center).addScaledVector(direction, diagonal)
         camera.zoom = MathUtils.clamp(2 / fit, this.minZoom, this.maxZoom)
         camera.lookAt(center)
-        if (this.mode === 'fly') this.moveToFront()
         camera.updateProjectionMatrix()
         this.bindControls(center)
         this.trigger('change')
@@ -129,19 +99,64 @@ export default class Camera extends EventEmitter
         camera.position.copy(this.center).addScaledVector(normal, this.size.length())
         camera.up.copy(up)
         camera.lookAt(this.center)
-        if (this.mode === 'fly') this.moveToFront()
         this.bindControls(this.center)
         this.trigger('change')
     }
 
-    moveToFront()
+    alignRayGroup(direction, dimensions)
     {
+        // Convert the voxel-space viewing side to the current display space.
+        const normal = direction.clone().multiply(this.size).divide(dimensions).normalize()
+        const { quaternion } = this.instance
+        const up = new Vector3(0, 1, 0).applyQuaternion(quaternion)
+        if (Math.abs(up.dot(normal)) > 0.98) up.set(1, 0, 0).applyQuaternion(quaternion)
+        this.animateAlignment(normal, up)
+    }
+
+    animateAlignment(normal, up)
+    {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        {
+            this.align(normal, up)
+            return
+        }
+        this.alignment = {
+            startTime: performance.now(),
+            fromRotation: this.instance.quaternion.clone(),
+            toRotation: new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(normal, new Vector3(), up)),
+            fromTarget: this.target.clone(),
+            fromDistance: this.instance.position.distanceTo(this.target),
+            toDistance: this.size.length(),
+            up,
+        }
+        this.trigger('change')
+    }
+
+    updateAlignment(now)
+    {
+        const turn = this.alignment
+        if (!turn) return false
+        const progress = Math.min(1, (now - turn.startTime) / alignmentDuration)
+        const eased = progress * progress * (3 - 2 * progress)
         const camera = this.instance
-        const forward = camera.getWorldDirection(new Vector3())
-        const depth = this.center.clone().sub(camera.position).dot(forward)
-        const { x, y, z } = this.size
-        const halfDepth = (x * Math.abs(forward.x) + y * Math.abs(forward.y) + z * Math.abs(forward.z)) / 2
-        camera.position.addScaledVector(forward, depth - halfDepth - camera.near - this.size.length() * 0.005)
+        camera.quaternion.slerpQuaternions(turn.fromRotation, turn.toRotation, eased)
+        this.target.lerpVectors(turn.fromTarget, this.center, eased)
+        const distance = MathUtils.lerp(turn.fromDistance, turn.toDistance, eased)
+        camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion).add(this.target)
+        if (progress === 1)
+        {
+            camera.up.copy(turn.up)
+            this.bindControls(this.center)
+        }
+        return true
+    }
+
+    interruptAlignment()
+    {
+        if (!this.alignment) return
+        // Rebind before OrbitControls handles the input so it starts from the visible pose.
+        this.instance.up.set(0, 1, 0).applyQuaternion(this.instance.quaternion)
+        this.bindControls(this.target)
     }
 
     zoomBy(factor)
@@ -188,13 +203,9 @@ export default class Camera extends EventEmitter
         this.instance.updateProjectionMatrix()
     }
 
-    update(delta)
-    {
-        return this.mode === 'fly' && this.controls.update(delta)
-    }
-
     destroy()
     {
+        this.alignment = null
         this.controls.dispose()
         this.instance.removeFromParent()
     }

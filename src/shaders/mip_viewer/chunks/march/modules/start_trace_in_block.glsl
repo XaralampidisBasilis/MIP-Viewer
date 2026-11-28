@@ -12,7 +12,7 @@ if(block.prev_empty)
     trace.value = sampleVolume(trace.position);
 
     #ifdef RAY_CAPTURE
-    captureTrace(trace.distance, trace.value);
+    captureTrace();
     #endif
 
     #if DEBUG_ENABLED == 1

@@ -46,7 +46,7 @@ export default class Configs extends EventEmitter
         this.projectionVisible = true
         this.volumeBoxVisible = false
         this.candidateBlocksVisible = false
-        this.orientationVisible = true
+        this.cubeOverlay = 'ray-group'
         this.rayInspectionVisible = false
     }
 

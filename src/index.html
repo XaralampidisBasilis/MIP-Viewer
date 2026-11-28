@@ -43,6 +43,11 @@
                         <button type="button" data-space="world" aria-pressed="true" disabled>World space</button>
                         <button type="button" data-space="grid" aria-pressed="false" disabled>Grid space</button>
                     </div>
+                    <div class="menu-group" role="group" aria-label="Viewport cube">
+                        <button type="button" id="cube-overlay-orientation" data-cube-overlay="orientation" aria-pressed="false" aria-describedby="orientation-status" disabled>Orientation cube</button>
+                        <button type="button" id="cube-overlay-ray-group" data-cube-overlay="ray-group" aria-pressed="false" disabled>Ray group cube</button>
+                        <p class="field-note" id="orientation-status" hidden>Patient orientation is unavailable for this scan.</p>
+                    </div>
                 </div>
             </details>
             <details name="app-menu">
@@ -69,26 +74,28 @@
             <div class="viewport" id="viewport">
                 <canvas class="webgl" tabindex="0" aria-label="3D projection of the current scan" aria-describedby="navigation-help"></canvas>
                 <div class="viewport-actions navigation-actions" role="group" aria-label="View controls">
-                    <button type="button" data-camera="orbit" aria-pressed="true" disabled>Orbit</button>
-                    <button type="button" data-camera="fly" aria-pressed="false" disabled>Fly</button>
                     <button type="button" id="reset-view" title="Fit scan (Home)" disabled>Fit</button>
                 </div>
-                <div class="viewport-actions fly-actions" id="fly-actions" role="group" aria-label="Fly movement" hidden>
-                    <button type="button" id="fly-forward">Forward</button>
-                    <button type="button" id="fly-back">Back</button>
+                <div class="viewport-overlays">
+                    <div id="orientation-control" role="group" aria-label="Align camera to patient orientation" hidden>
+                        <canvas id="orientation-cube" width="320" height="320" aria-hidden="true" hidden></canvas>
+                    </div>
+                    <div id="ray-group-control" role="group" aria-label="Align camera to a ray group" hidden>
+                        <canvas id="ray-group-cube" width="320" height="320" aria-hidden="true" hidden></canvas>
+                    </div>
+                    <figure class="counter-legend" id="counter-legend" hidden>
+                        <figcaption id="counter-legend-title"></figcaption>
+                        <div id="counter-legend-scale">
+                            <canvas id="counter-legend-ramp" width="257" height="1" aria-hidden="true"></canvas>
+                            <canvas id="counter-legend-overflow" width="257" height="1" aria-hidden="true"></canvas>
+                            <div class="counter-legend-ticks">
+                                <div id="counter-legend-ticks"></div>
+                                <span class="counter-legend-top"><input id="counter-legend-maximum" type="number" min="1" max="16777216" step="1" inputmode="numeric" aria-label="Counter color maximum" title="Counts above this value fade toward white. Clear to restore the shader reference."></span>
+                            </div>
+                        </div>
+                        <button type="button" id="reset-counter" title="Reset to the shader counter reference">Reset scale</button>
+                    </figure>
                 </div>
-                <div id="orientation-control" role="group" aria-label="Align camera to patient orientation" hidden>
-                    <canvas id="orientation-cube" width="192" height="192" aria-hidden="true" hidden></canvas>
-                </div>
-                <select id="patient-view" aria-label="Patient view" hidden>
-                    <option value="">Patient view</option>
-                    <option value="L">Left</option>
-                    <option value="R">Right</option>
-                    <option value="P">Posterior</option>
-                    <option value="A">Anterior</option>
-                    <option value="I">Inferior</option>
-                    <option value="S">Superior</option>
-                </select>
                 <div class="viewport-actions">
                     <button type="button" id="capture-view" aria-label="Capture PNG" title="Capture PNG" disabled>
                         <svg class="capture-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
@@ -106,36 +113,23 @@
                     <button type="button" id="dismiss-load" hidden>Dismiss</button>
                 </div>
                 <div id="capture-error" class="stage-message" role="status" hidden></div>
-                <figure class="counter-legend" id="counter-legend" hidden>
-                    <figcaption id="counter-legend-title"></figcaption>
-                    <div id="counter-legend-scale">
-                        <canvas id="counter-legend-ramp" width="257" height="1" aria-hidden="true"></canvas>
-                        <canvas id="counter-legend-overflow" width="257" height="1" aria-hidden="true"></canvas>
-                        <div class="counter-legend-ticks">
-                            <div id="counter-legend-ticks"></div>
-                            <span class="counter-legend-top"><input id="counter-legend-maximum" type="number" min="1" max="16777216" step="1" inputmode="numeric" aria-label="Counter color maximum" title="Counts above this value fade toward white. Clear to restore the shader reference."></span>
-                        </div>
-                    </div>
-                    <button type="button" id="reset-counter" title="Reset to the shader counter reference">Reset scale</button>
-                </figure>
             </div>
         </section>
 
         <aside class="inspector" aria-label="Inspector">
             <fieldset class="threshold-controls" id="window-fields" aria-label="Display window" disabled>
-                <div class="setting-title">
-                    <label for="window-low">Intensity floor</label>
-                    <input id="window-low-value" type="number" min="0" max="0.995" step="0.005" value="0.000" inputmode="decimal" aria-label="Intensity floor number">
+                <div class="window-heading">
+                    <span class="window-label">Intensity window</span>
+                    <span class="window-scale">Normalized 0–1</span>
                 </div>
-                <input id="window-low" type="range" min="0" max="0.995" step="0.005" value="0">
-                <div class="setting-title">
-                    <label for="window-high">Intensity ceiling</label>
-                    <input id="window-high-value" type="number" min="0.005" max="1" step="0.005" value="1.000" inputmode="decimal" aria-label="Intensity ceiling number">
+                <div id="window-range" class="window-range">
+                    <div class="window-track" aria-hidden="true"></div>
+                    <input id="window-low" type="range" min="0" max="1" step="0.005" value="0" aria-label="Intensity floor">
+                    <input id="window-high" type="range" min="0" max="1" step="0.005" value="1" aria-label="Intensity ceiling">
                 </div>
-                <input id="window-high" type="range" min="0.005" max="1" step="0.005" value="1">
-                <div class="window-actions">
-                    <span>Normalized 0–1</span>
-                    <button type="button" id="reset-window">Reset window</button>
+                <div class="window-inputs">
+                    <input id="window-low-value" type="number" min="0" max="0.995" step="0.005" value="0.000" inputmode="decimal" aria-label="Minimum intensity">
+                    <input id="window-high-value" type="number" min="0.005" max="1" step="0.005" value="1.000" inputmode="decimal" aria-label="Maximum intensity">
                 </div>
             </fieldset>
 
@@ -181,16 +175,20 @@
                     <h2 id="overlays-heading" tabindex="-1">Overlays</h2>
                     <label class="check-setting"><input type="checkbox" id="hide-projection"> Hide projection</label>
                     <label class="check-setting"><input type="checkbox" id="volume-box"> Volume box</label>
-                    <label class="check-setting"><input type="checkbox" id="show-orientation" aria-describedby="orientation-status"> Orientation cube</label>
-                    <p class="field-note" id="orientation-status" hidden></p>
                     <label class="check-setting"><input type="checkbox" id="candidate-blocks" aria-describedby="candidate-status"> Candidate blocks</label>
                     <p class="field-note" id="candidate-status" role="status"></p>
                     <div class="control-group">
                         <label class="check-setting"><input type="checkbox" id="show-ray"> Ray inspection</label>
                         <div id="ray-inspection" hidden>
-                            <div class="button-row">
-                                <button type="button" id="select-ray" aria-pressed="false">Select ray</button>
-                                <button type="button" id="clear-ray" disabled>Clear</button>
+                            <div class="ray-toolbar">
+                                <div class="ray-actions" role="group" aria-label="Ray actions">
+                                    <button type="button" id="select-ray" aria-pressed="false">Select ray</button>
+                                    <button type="button" id="clear-ray" disabled>Clear</button>
+                                </div>
+                                <select class="ray-shape-select" id="skipped-region-shape" aria-label="Skipped regions">
+                                    <option value="box">Box</option>
+                                    <option value="stepped" selected>Pyramid</option>
+                                </select>
                             </div>
                             <p id="ray-inspection-status" class="field-note" role="status"></p>
                         </div>
@@ -217,23 +215,22 @@
             </header>
             <div class="ray-results-body" id="ray-results-body">
                 <div id="profile-panel" hidden>
-                    <h3>Ray intensity profile</h3>
-                    <canvas id="ray-profile" width="480" height="260" role="img" aria-label="Normalized intensity versus distance from volume entry. The pink marker shows the MIP value and depth. Shading marks skipped intervals."></canvas>
+                    <div class="profile-chart" id="profile-chart">
+                        <canvas id="ray-profile" width="480" height="260" role="img" aria-label="Normalized intensity versus distance from volume entry. Hover over or activate the pink point to see the MIP value. Shading marks skipped intervals."></canvas>
+                        <button type="button" id="profile-mip-point" aria-label="MIP point details" aria-controls="profile-mip-details" aria-expanded="false" hidden></button>
+                        <output id="profile-mip-details" role="status" hidden></output>
+                    </div>
                     <div class="profile-labels"><span id="profile-start"></span><span>Depth (mm)</span><span id="profile-end"></span></div>
                 </div>
                 <p class="field-note" id="ray-profile-unavailable" role="status" hidden></p>
-                <dl class="ray-profile-metrics">
-                    <div><dt><i class="ray-winner-dot" id="ray-winner-dot" aria-hidden="true"></i>MIP value</dt><dd id="ray-peak"></dd></div>
-                    <div><dt title="Physical distance from the camera-facing volume entry">Depth</dt><dd id="ray-depth"></dd></div>
-                </dl>
                 <table class="ray-summary" id="ray-summary">
                     <caption>Summary</caption>
                     <tbody>
                         <tr><th scope="row" title="Block visits that triggered a skip. A distance skip can cross multiple blocks."><i class="ray-shadow-swatch" aria-hidden="true"></i>Skipped blocks</th><td id="ray-skipped-blocks"></td></tr>
                         <tr><th scope="row"><i class="ray-candidate-swatch" aria-hidden="true"></i>Candidate blocks</th><td id="ray-candidate-count"></td></tr>
+                        <tr><th scope="row">Blocks</th><td id="ray-blocks"></td></tr>
                         <tr><th scope="row">Cells</th><td id="ray-cells"></td></tr>
                         <tr><th scope="row">Traces</th><td id="ray-traces"></td></tr>
-                        <tr><th scope="row">Blocks</th><td id="ray-blocks"></td></tr>
                         <tr><th scope="row">Fetches</th><td id="ray-fetches"></td></tr>
                     </tbody>
                 </table>
@@ -277,9 +274,8 @@
     <dialog id="navigation-dialog" aria-labelledby="navigation-heading">
         <form method="dialog"><button class="dialog-close" aria-label="Close navigation help">×</button></form>
         <h2 id="navigation-heading">Navigation help</h2>
-        <p>In Orbit, drag to rotate around the scan. Shift-drag, right-drag, or drag with two fingers to pan. Scroll or pinch to zoom. Fit returns to the overview. With the viewport focused, Home fits and +/− zooms.</p>
-        <p>In Fly, drag to look around. Use W/A/S/D to move, Space/C to rise or descend, and Shift to move faster. The arrow keys also turn or move forward and back. Use the Forward and Back buttons to step through the scan without a keyboard.</p>
-        <p>Choose a named Patient view or click an orientation cube face to align the camera. In ray selection mode, click the viewport or press Enter on it to inspect the center pixel. Escape cancels selection.</p>
+        <p>Drag to orbit around the scan. Shift-drag, right-drag, or drag with two fingers to pan. Scroll or pinch to zoom. Fit returns to the overview. With the viewport focused, Home fits and +/− zooms.</p>
+        <p>Click a visible orientation cube face or ray group quadrant to align the camera. In ray selection mode, click the viewport or press Enter on it to inspect the center pixel. Escape cancels selection.</p>
     </dialog>
     <dialog id="research-dialog" aria-labelledby="research-heading">
         <form method="dialog"><button class="dialog-close" aria-label="Close research information">×</button></form>

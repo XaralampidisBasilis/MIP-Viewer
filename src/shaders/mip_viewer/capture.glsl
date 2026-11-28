@@ -27,7 +27,7 @@ void main()
 
     #include "./chunks/march/compute_march"
 
-    // The first four columns contain ray metadata. Remaining columns contain traversal visits.
+    // The first four columns contain ray metadata. Remaining columns contain block visits.
     if (capture_row == 0)
     {
         if (capture_column == 0) fragColor = vec4(ray.origin, 1.0);
