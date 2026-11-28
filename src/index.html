@@ -1,13 +1,183 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title> </title>
-    <link rel="stylesheet" href="./style.css">  
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111827">
+    <meta name="description" content="Explore a head-and-neck CT angiogram and inspect the GPU maximum intensity projection.">
+    <title>MIPViewer · Research workbench</title>
+    <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-    <canvas class="webgl"></canvas>
+    <header class="topbar">
+        <a class="brand" href="./">MIPViewer</a>
+        <span class="brand-caption">Research workbench</span>
+        <div class="topbar-actions">
+            <a class="source-link" href="https://github.com/XaralampidisBasilis/MIP-Viewer">GitHub <span aria-hidden="true">↗</span></a>
+            <button class="primary" type="button" id="open-scan" aria-describedby="local-scan-help" disabled>Open CT file</button>
+            <input id="scan-file" type="file" accept=".nii,.nii.gz,application/gzip" aria-label="Choose a local NIfTI volume" hidden>
+        </div>
+    </header>
+
+    <main class="workspace">
+        <aside class="inspector" aria-label="Viewer settings">
+            <div class="scan-heading">
+                <p class="eyebrow" id="scan-type">CT angiography</p>
+                <h1 id="scan-title">Head &amp; neck</h1>
+                <p id="scan-description">Bundled CTA · Preview</p>
+            </div>
+
+            <div class="control-tabs" role="tablist" aria-label="Workbench controls">
+                <button type="button" id="projection-tab" role="tab" aria-controls="projection-panel" aria-selected="false" tabindex="-1">Projection</button>
+                <button type="button" id="display-tab" role="tab" aria-controls="display-panel" aria-selected="true">Display</button>
+                <button type="button" id="scan-tab" role="tab" aria-controls="scan-panel" aria-selected="false" tabindex="-1">Scan</button>
+                <button type="button" id="debug-tab" role="tab" aria-controls="debug-panel" aria-selected="false" tabindex="-1">Debug</button>
+            </div>
+
+            <div id="projection-panel" class="tab-panel" role="tabpanel" aria-labelledby="projection-tab" hidden>
+                <fieldset id="projection-fields" disabled>
+                    <div class="projection-options">
+                        <label for="traversal">Ray traversal
+                            <select id="traversal">
+                                <option value="cells">Cells</option>
+                                <option value="traces">Traces</option>
+                            </select>
+                        </label>
+                        <label for="skipping">Skipping strategy
+                            <select id="skipping">
+                                <option value="distance">Distance</option>
+                                <option value="shadow">Shadow flags</option>
+                            </select>
+                        </label>
+                    </div>
+                    <fieldset id="acceleration-fields" aria-label="Acceleration settings">
+                        <label class="check-row"><input id="skipping-enabled" type="checkbox" checked> Empty-space skipping</label>
+                        <div class="acceleration-options">
+                            <label for="shadow-map-method">Shadow-map method
+                                <select id="shadow-map-method">
+                                    <option value="faces">Face extrema</option>
+                                    <option value="paths">Discrete paths</option>
+                                </select>
+                            </label>
+                            <label for="block-size">Block size (voxels)
+                                <select id="block-size"></select>
+                            </label>
+                        </div>
+                        <button type="button" id="apply-map" disabled>Apply map settings</button>
+                    </fieldset>
+                </fieldset>
+                <details class="panel-note">
+                    <summary>How MIP works</summary>
+                    <p>Each pixel follows a ray through the scan. The shader finds the highest interpolated intensity along that ray and maps it to a color.</p>
+                </details>
+            </div>
+
+            <div id="display-panel" class="tab-panel" role="tabpanel" aria-labelledby="display-tab">
+                <fieldset id="display-fields" disabled>
+                    <fieldset class="intensity-window" aria-describedby="window-help">
+                        <legend>Intensity window</legend>
+                        <div class="window-bound">
+                            <div class="label-row">
+                                <label for="window-low">Intensity floor</label>
+                                <output id="window-low-value" for="window-low">0.000</output>
+                            </div>
+                            <input id="window-low" type="range" min="0" max="0.995" step="0.005" value="0">
+                        </div>
+                        <div class="window-bound">
+                            <div class="label-row">
+                                <label for="window-high">Intensity ceiling</label>
+                                <output id="window-high-value" for="window-high">1.000</output>
+                            </div>
+                            <input id="window-high" type="range" min="0.005" max="1" step="0.005" value="1">
+                        </div>
+                        <div class="label-row hint-row">
+                            <span id="window-help">Normalized intensity · 0–1</span>
+                            <button type="button" class="text-button" id="reset-window">Reset window</button>
+                        </div>
+                    </fieldset>
+                    <label for="palette">Colormap</label>
+                    <select id="palette"></select>
+                    <label for="motion-quality" class="check-row"><input id="motion-quality" type="checkbox" checked> Reduce resolution during motion</label>
+                </fieldset>
+                <p class="field-note">Windowing changes the colors after projection.</p>
+            </div>
+
+            <div id="scan-panel" class="tab-panel" role="tabpanel" aria-labelledby="scan-tab" hidden>
+                <fieldset id="scan-fields" disabled>
+                    <label for="scan-detail">Bundled CTA detail</label>
+                    <select id="scan-detail">
+                        <option value="preview">Preview · 10.8 MiB</option>
+                        <option value="detail">High detail · 83.8 MiB</option>
+                    </select>
+                    <button type="button" id="load-demo">Load bundled CTA</button>
+                    <div class="local-scan">
+                        <button type="button" class="primary" id="open-local-scan" aria-describedby="local-scan-help">Open CT file</button>
+                        <p class="field-note" id="local-scan-help">Choose a single 3D NIfTI volume (.nii or .nii.gz). The file stays in your browser.</p>
+                    </div>
+                </fieldset>
+            </div>
+
+            <div id="debug-panel" class="tab-panel" role="tabpanel" aria-labelledby="debug-tab" hidden>
+                <fieldset id="debug-fields" disabled>
+                    <label class="check-row"><input id="diagnostics-enabled" type="checkbox" aria-controls="diagnostic-controls debug-shortcuts" checked> Enable diagnostics</label>
+                    <fieldset id="diagnostic-controls">
+                        <label for="debug-view">Shader view</label>
+                        <select id="debug-view"></select>
+                        <details id="advanced-diagnostics">
+                            <summary>Advanced diagnostics</summary>
+                            <div id="debug-options" class="debug-options"></div>
+                        </details>
+                        <p class="field-note">Inspect the winning sample, ray traversal, or the number of texture fetches per pixel.</p>
+                    </fieldset>
+                </fieldset>
+            </div>
+
+            <div class="inspector-footer">
+                <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+                <span id="viewer-state" role="status">Initializing WebGL2</span>
+            </div>
+        </aside>
+
+        <section class="viewer" aria-label="Interactive scan viewer">
+            <div class="viewport">
+                <canvas class="webgl" aria-label="Three-dimensional projection of the current scan"></canvas>
+                <div class="viewport-tools" id="viewport-tools" hidden>
+                    <div class="view-modes" id="debug-shortcuts" role="group" aria-label="Viewport display">
+                        <button type="button" data-view="0" aria-pressed="true">MIP</button>
+                        <button type="button" data-view="453" aria-pressed="false">MIP depth</button>
+                        <button type="button" data-view="907" aria-pressed="false">Fetches</button>
+                    </div>
+                    <button type="button" class="reset-view" id="reset-view"><span aria-hidden="true">↺</span> Reset view</button>
+                </div>
+                <div class="load-status" id="load-status" role="status" aria-live="polite">
+                    <strong id="load-title">Starting the viewer</strong>
+                    <span id="load-message">Initializing WebGL2</span>
+                    <progress id="load-progress" max="1" aria-label="Scan download"></progress>
+                    <button type="button" id="retry-load" hidden>Retry</button>
+                    <button type="button" id="dismiss-load" hidden>Dismiss</button>
+                </div>
+            </div>
+            <div class="navigation" aria-label="Navigation shortcuts">
+                <span><b>Drag</b> Orbit</span>
+                <span><b>Scroll / pinch</b> Zoom</span>
+                <span><b>Right-drag / two fingers</b> Pan</span>
+            </div>
+        </section>
+
+        <section class="readouts" aria-label="Rendering statistics">
+            <dl class="metrics">
+                <div><dt>Source grid</dt><dd id="source-grid">—</dd></div>
+                <div><dt>Render grid</dt><dd id="render-grid">—</dd></div>
+                <div><dt>Voxel spacing</dt><dd id="voxel-spacing">—</dd></div>
+                <div><dt>Draw buffer</dt><dd id="draw-buffer">—</dd></div>
+            </dl>
+            <div class="frame-meter">
+                <div><span class="metric-label">Submitted frames</span><span id="fps-value">Idle</span></div>
+                <button type="button" id="fps-toggle" aria-pressed="false" disabled>Measure FPS</button>
+            </div>
+        </section>
+    </main>
+
     <script type="module" src="./script.js"></script>
 </body>
 </html>

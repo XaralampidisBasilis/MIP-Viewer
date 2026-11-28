@@ -1,151 +1,72 @@
-import * as THREE from 'three'
+import { MathUtils, OrthographicCamera, Vector3 } from 'three'
+import { ArcballControls } from 'three/examples/jsm/controls/ArcballControls.js'
 import Experience from './Experience'
 import EventEmitter from './Utils/EventEmitter'
-import { ArcballControls } from 'three/examples/jsm/controls/ArcballControls.js'
 
-const FRAME_DIRECTION = new THREE.Vector3(1, 1, 1).normalize()
+const frameDirection = new Vector3(1, 1, 1).normalize()
 
 export default class Camera extends EventEmitter
 {
     constructor()
     {
         super()
-
-        this.experience = new Experience()
-        this.mouse = this.experience.mouse
-        this.sizes = this.experience.sizes
-        this.scene = this.experience.scene
-        this.canvas = this.experience.canvas
-
-        this.setInstance()
-        this.setControls()
-    }
-
-    setInstance()
-    {
-        this.orthographic =
-        {
-            near: 0.001,
-            far: 10,
-            frustumHeight: 2,
-        }
-
-        this.instance = new THREE.OrthographicCamera(
-            -1, 1, 1, -1,
-            this.orthographic.near,
-            this.orthographic.far
-        )
-
-        this.updateFrustumAspect(this.getCSSAspect())
+        const { sizes, canvas, scene } = new Experience()
+        this.sizes = sizes
+        this.instance = new OrthographicCamera(-1, 1, 1, -1, 0.001, 10)
         this.instance.position.set(1, 1, 1)
-        this.scene.add(this.instance)
-    }
+        scene.add(this.instance)
+        this.resize()
 
-    setControls()
-    {
-        this.controls = new ArcballControls(this.instance, this.canvas, this.scene)
+        this.controls = new ArcballControls(this.instance, canvas, scene)
         this.controls.enableAnimations = false
         this.controls.enableGrid = false
         this.controls.cursorZoom = true
-
         this.controls.rotateSpeed = 0.75
-
-        // Wheel/pinch zoom step. Higher = faster zoom per scroll.
         this.controls.scaleFactor = 1.08
-
-        // Orthographic zoom bounds.
         this.controls.minZoom = 0.05
-        this.controls.maxZoom = 64.0
-
-        // Arcball internal zoom bound. Keep this in sync with maxZoom.
+        this.controls.maxZoom = 64
         this.controls.wMax = this.controls.maxZoom
-
         this.controls.adjustNearFar = false
-
         this.controls.setGizmosVisible(false)
-        this.controls.update()
+        this.update()
     }
 
     frameBounds(center, size)
     {
-        const radius = Math.max(size.length() * 0.5, 0.001)
-        const distance = radius * 2.0
-        const fitHeight = Math.max(size.length() * 1.2, 0.001)
-        const zoom = THREE.MathUtils.clamp(
-            this.orthographic.frustumHeight / fitHeight,
-            this.controls.minZoom,
-            this.controls.maxZoom
-        )
+        const diagonal = size.length()
+        const radius = Math.max(diagonal * 0.5, 0.001)
+        const fit = Math.max(diagonal * 1.2 / Math.min(1, this.aspect), 0.001)
+        const camera = this.instance
 
-        this.instance.position.copy(center).addScaledVector(FRAME_DIRECTION, distance)
-        this.instance.zoom = zoom
+        // Reset Arcball's center as well as the camera after panning or cursor zoom.
+        this.controls.reset()
+        camera.position.copy(center).addScaledVector(frameDirection, radius * 2)
+        camera.near = Math.min(0.001, radius * 0.1)
+        camera.far = Math.max(10, radius * 8)
+        camera.zoom = MathUtils.clamp(2 / fit, this.controls.minZoom, this.controls.maxZoom)
+        camera.up.set(0, 1, 0)
         this.controls.target.copy(center)
-        this.instance.updateProjectionMatrix()
-        this.controls.update()
-        this.instance.updateWorldMatrix(true, false)
+        camera.updateProjectionMatrix()
+        this.update()
+        this.controls.saveState()
         this.trigger('change')
     }
 
-    getCSSAspect()
+    get aspect()
     {
-        const width = Math.max(this.sizes.width, 1)
-        const height = Math.max(this.sizes.height, 1)
-
-        return width / height
-    }
-
-    updateFrustumAspect(aspect)
-    {
-        const safeAspect = Math.max(aspect, 1e-6)
-        const halfHeight = this.orthographic.frustumHeight * 0.5
-        const halfWidth = halfHeight * safeAspect
-
-        this.instance.left = -halfWidth
-        this.instance.right = halfWidth
-        this.instance.top = halfHeight
-        this.instance.bottom = -halfHeight
+        return this.sizes.width / this.sizes.height
     }
 
     resize()
     {
-        this.updateFrustumAspect(this.getCSSAspect())
+        this.instance.left = -this.aspect
+        this.instance.right = this.aspect
         this.instance.updateProjectionMatrix()
-        this.instance.updateWorldMatrix(true, false)
-        this.controls.update()
-        this.trigger('change')
-    }
-
-    rescale()
-    {
-        this.controls.update()
-        this.instance.updateWorldMatrix(true, false)
-        this.trigger('change')
     }
 
     update()
     {
         this.controls.update()
         this.instance.updateWorldMatrix(true, false)
-        this.trigger('change')
-    }
-
-    destroy()
-    {
-        this.scene.remove(this.instance)
-
-        if (this.controls)
-        {
-            this.controls.dispose()
-            this.controls = null
-        }
-
-        this.instance = null
-        this.experience = null
-        this.mouse = null
-        this.sizes = null
-        this.scene = null
-        this.canvas = null
-
-        console.log('Camera destroyed')
     }
 }

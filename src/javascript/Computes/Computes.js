@@ -1,156 +1,80 @@
 import * as tf from '@tensorflow/tfjs'
-import EventEmitter from '../Utils/EventEmitter'
 import Experience from '../Experience'
 import VolumeMap from './Maps/VolumeMap'
 import DistanceMap from './Maps/DistanceMap'
 
-import { purgeGLFreeTexturePool } from './../Utils/GLUtils';
-
-export default class Computes extends EventEmitter
+export default class Computes
 {
     static instance = null
 
     constructor()
     {
-        super()
-
-        if (Computes.instance) 
-        {
-            return Computes.instance
-        }
+        if (Computes.instance) return Computes.instance
         Computes.instance = this
-
-        this.experience = new Experience()
-        this.renderer = this.experience.renderer
-        this.configs = this.experience.configs
-        this.resources = this.experience.resources
-        
-        this.volumeMap = new VolumeMap()
-        this.distanceMap = new DistanceMap()    
+        this.configs = new Experience().configs
     }
 
-    async start()
+    get volumeMap() { return this.current?.volumeMap }
+    get distanceMap() { return this.current?.distanceMap }
+
+    async prepare(volume, scale, local, stage, progress)
     {
-        console.time('start@Computes') 
+        const volumeMap = new VolumeMap()
+        const maps = { volumeMap, distanceMap: null }
 
-        this.volumeMap.computeTensor()
-        await tf.nextFrame()
+        try
+        {
+            await stage('Normalizing volume')
+            tf.tidy(() => {
+                volumeMap.computeTensor(volume, scale, local)
+                tf.keep(volumeMap.tensor)
+            })
 
-        this.distanceMap.computeTexture()
-        await tf.nextFrame()
+            if (this.configs.skippingEnabled)
+            {
+                await stage('Building acceleration map')
+                maps.distanceMap = await this.buildAcceleration(volumeMap.tensor, this.configs, progress)
+            }
 
-        this.volumeMap.computeTexture()
-        this.volumeMap.tensor.dispose()
-        await tf.nextFrame()
-
-        console.timeEnd('start@Computes') 
+            await stage('Preparing volume texture')
+            volumeMap.computeTexture()
+            return maps
+        }
+        catch (error)
+        {
+            this.dispose(maps)
+            throw error
+        }
+        finally
+        {
+            volumeMap.tensor?.dispose()
+            volumeMap.tensor = null
+        }
     }
 
-    async change(event)
+    async buildAcceleration(tensor, settings, progress)
     {
-        if      (event.key === 'blockSize'      ) await this.onChangeBlockSize(event)
-        else if (event.key === 'downscaleFactor') await this.onChangeDownscaleFactor(event)
-        else if (event.key === 'skippingMethod' ) await this.onChangeSkippingMethod(event)
+        const map = new DistanceMap(settings)
+        await map.computeTexture(tensor, progress)
+        return map
     }
 
-    async onChangeBlockSize(event)
+    async rebuildAcceleration(settings, progress)
     {
-        console.time('onChangeBlockSize@Computes') 
-
-        this.volumeMap.computeTensor()
-        await tf.nextFrame()
-
-        // this.shadowMap.computeTensor()
-        // this.shadowMap.computeTexture()
-        // this.shadowMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        this.volumeMap.computeTexture()
-        this.volumeMap.tensor.dispose()
-        await tf.nextFrame()
-
-        // this.distanceMap.computeTensor()
-        // this.distanceMap.computeTexture()
-        // this.distanceMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        console.timeEnd('onChangeBlockSize@Computes')
-        this.printResources() 
+        const tensor = this.volumeMap.tensorFromTexture()
+        try
+        {
+            return await this.buildAcceleration(tensor, settings, progress)
+        }
+        finally
+        {
+            tensor.dispose()
+        }
     }
 
-    async onChangeDownscaleFactor(event)
+    dispose(maps)
     {
-        console.time('onChangeDownscaleFactor@Computes') 
-
-        this.volumeMap.computeTensor()
-        await tf.nextFrame()
-
-        // this.shadowMap.computeTensor()
-        // this.shadowMap.computeTexture()
-        // this.shadowMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        this.volumeMap.computeTexture()
-        this.volumeMap.tensor.dispose()
-        await tf.nextFrame()
-
-        // this.distanceMap.computeTensor()
-        // this.distanceMap.computeTexture()
-        // this.distanceMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        console.timeEnd('onChangeDownscaleFactor@Computes') 
-        this.printResources()
-    }
-
-    async onChangeSkippingMethod(event)
-    {
-        console.time('onChangeSkippingMethod@Computes') 
-
-        this.volumeMap.computeTensor()
-        await tf.nextFrame()
-
-        // this.shadowMap.computeTensor()
-        // this.shadowMap.computeTexture()
-        // this.shadowMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        this.volumeMap.computeTexture()
-        this.volumeMap.tensor.dispose()
-        await tf.nextFrame()
-
-        // this.distanceMap.computeTensor()
-        // this.distanceMap.computeTexture()
-        // this.distanceMap.tensor.dispose()
-        // await tf.nextFrame()
-
-        console.timeEnd('onChangeSkippingMethod@Computes') 
-        console.log('')
-    }
-
-    destroy()
-    {
-        this.volumeMap.dispose()
-        this.shadowMap.dispose()
-        // this.distanceMap.dispose()
-
-        this.volumeMap = null
-        this.shadowMap = null
-        // this.distanceMap = null
-
-        this.experience = null
-        this.renderer = null
-        this.configs = null
-        this.resources = null
-
-        instance = null
-
-        console.log('Computes destroyed')
-    }
-    
-    printResources()
-    {
-        console.log(`Num of tensors: ${tf.memory().numTensors}, Num of textures: ${this.renderer.instance.info.memory.textures}`)
-        console.log(``)
+        maps?.volumeMap.dispose()
+        maps?.distanceMap?.dispose()
     }
 }

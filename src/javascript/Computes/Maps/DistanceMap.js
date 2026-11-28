@@ -1,33 +1,27 @@
-import Computes from '../Computes'
-import { computeDistanceMapsPackedTexture } from '../Programs/ComputePackedDistanceTexture'
-// import { computePackedDistanceTexture } from '../Programs/ComputeFusedPackedDistanceTexture'
+import { buildDistanceMapsPackedTexture } from '../Programs/ComputePackedDistanceTexture'
 
 export default class DistanceMap
 {
-    constructor()
+    constructor({ errorTolerance, blockSize, distanceVariation, shadowMapMethod })
     {
-        this.computes = new Computes()
-        this.configs = this.computes.configs
-
-        this.distanceVariation = this.configs.distanceVariation
-        this.errorTolerance = this.configs.errorTolerance
-        this.blockSize = this.configs.blockSize
+        this.errorTolerance = errorTolerance
+        this.blockSize = blockSize
+        this.distanceVariation = distanceVariation
+        this.shadowMapMethod = shadowMapMethod
     }
 
-    computeTexture()
+    matches(settings)
     {
-        const volume = this.computes.volumeMap.tensor
+        return this.errorTolerance === settings.errorTolerance && this.blockSize === settings.blockSize &&
+            this.distanceVariation === settings.distanceVariation && this.shadowMapMethod === settings.shadowMapMethod
+    }
 
-        const result = computeDistanceMapsPackedTexture(
-            volume,
-            'unidirectional',
-            this.errorTolerance,
-            this.blockSize,
-            this.distanceVariation,
-            true,
+    async computeTexture(volume, progress)
+    {
+        const result = await buildDistanceMapsPackedTexture(
+            volume, 'unidirectional', this.errorTolerance, this.blockSize, this.distanceVariation,
+            this.shadowMapMethod, progress,
         )
-
-        this.textureData = result.data
         this.texture = result.texture
         this.dimensions = result.dimensions
     }
@@ -35,9 +29,5 @@ export default class DistanceMap
     dispose()
     {
         this.texture?.dispose()
-
-        this.textureData = null
-        this.texture = null
-        this.dimensions = null
     }
 }

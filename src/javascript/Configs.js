@@ -16,6 +16,8 @@ export default class Configs extends EventEmitter
         'shadow',
         'distance',
     ])
+    static BlockSizes = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8])
+    static ShadowMapMethods = Object.freeze(['faces', 'paths'])
     static DistanceVariations = Object.freeze([
         '1bit',
         '5bit',
@@ -33,11 +35,12 @@ export default class Configs extends EventEmitter
         this.downscaleFactor = 0.8
         
         this.errorTolerance = 0.01
-        this.blockSize = 1
+        this.blockSize = 2
         
         this.distanceVariation = '8bit'
         this.marchingMethod = 'cells'
         this.skippingMethod = 'distance'
+        this.shadowMapMethod = 'faces'
         this.colormap = 'viridis'
 
         this.skippingEnabled = true

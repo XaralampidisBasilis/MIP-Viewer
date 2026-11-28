@@ -1,77 +1,47 @@
-import * as THREE from 'three'
+import { WebGLRenderer } from 'three'
 import Experience from './Experience'
 
-/**
- * Renderer
- * 
- * Handles all WebGL rendering using Three.js.
- * Initializes the renderer instance, manages resizing, rendering, and cleanup.
- */
 export default class Renderer
 {
     constructor()
     {
-        this.experience = new Experience()
-        this.canvas = this.experience.canvas
-        this.context = this.experience.context
-        this.sizes = this.experience.sizes
-        this.pixelRatio = this.experience.pixelRatio
-        this.scene = this.experience.scene
-        this.camera = this.experience.camera
-
-        this.setInstance()
-    }
-
-    setInstance()
-    {
-        this.instance = new THREE.WebGLRenderer({
-            canvas: this.canvas,
-            context: this.context,
-            antialias: false,
-            depth: false,
-        })       
-
-        // Set clear color for the background
+        const { canvas, context, sizes, scene, camera } = new Experience()
+        this.sizes = sizes
+        this.scene = scene
+        this.camera = camera
+        this.instance = new WebGLRenderer({ canvas, context, antialias: false, depth: false })
         this.instance.setClearColor('#211d20', 1)
-        this.instance.shadowMap.enabled = false
-
-        this.instance.setPixelRatio(this.pixelRatio.value)
-        this.instance.setSize(this.sizes.width, this.sizes.height, false)
+        this.setMotionResolution(false)
+        this.resize()
     }
 
     resize()
     {
-        this.instance.setSize(this.sizes.width, this.sizes.height, false)    
+        this.instance.setSize(this.sizes.width, this.sizes.height, false)
     }
 
-    rescale()
+    setMotionResolution(reduced)
     {
-        this.instance.setPixelRatio(this.pixelRatio.value)
-        this.instance.setSize(this.sizes.width, this.sizes.height, false)
+        const full = Math.min(window.devicePixelRatio || 1, 1.25)
+        const ratio = reduced ? full * 0.67 : full
+        if (this.instance.getPixelRatio() === ratio) return false
+        this.instance.setPixelRatio(ratio)
+        return true
+    }
+
+    upload(textures)
+    {
+        const context = this.instance.getContext()
+        for (const texture of textures)
+        {
+            this.instance.initTexture(texture)
+            if (context.isContextLost() || context.getError() !== context.NO_ERROR)
+                throw new Error('WebGL could not allocate the scan textures. Try a smaller volume.')
+        }
     }
 
     update()
     {
-        // Render the scene from the camera's perspective
         this.instance.render(this.scene, this.camera.instance)
-    }
-
-    destroy() 
-    {
-        // Dispose of the renderer
-        if (this.instance) 
-        {
-            this.instance.dispose()
-            this.instance = null
-        }
-
-        // Nullify references for cleanup
-        this.experience = null
-        this.canvas = null
-        this.sizes = null
-        this.scene = null
-        this.camera = null
-
-        console.log('Renderer destroyed')
     }
 }

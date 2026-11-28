@@ -1,108 +1,93 @@
 import * as THREE from 'three'
 import * as tf from '@tensorflow/tfjs'
-import Computes from '../Computes'
 import { resizeTrilinear } from '../Programs/resizeTrillinear'
-import { resizeNearestNeighbor } from '../Programs/resizeNearestNeighbor'
 import { map3d } from '../Programs/map3d'
-import { toHalfFloat } from '../../Utils/DataUtils'
-import * as TensorUtils from '../../Utils/TensorUtils'
+import { fromHalfFloat, toHalfFloat } from '../../Utils/DataUtils'
+
+function normalizeLocal(volume)
+{
+    let min = Infinity
+    let max = -Infinity
+    for (const value of volume.data)
+    {
+        if (!Number.isFinite(value)) continue
+        min = Math.min(min, value)
+        max = Math.max(max, value)
+    }
+
+    if (min === Infinity) throw new Error('The scan has no finite voxel intensities.')
+    const data = new Float32Array(volume.data.length)
+    if (min === max) return data
+
+    // Normalize before upload so wide integer and float inputs fit the half-float backend.
+    // Positive NIfTI scaling cancels during normalization. A negative slope reverses it.
+    const scale = Math.max(Math.abs(min), Math.abs(max))
+    const low = min / scale
+    const span = max / scale - low
+    const reversed = volume.header.scl_slope < 0
+    for (let index = 0; index < data.length; index++)
+    {
+        const value = volume.data[index]
+        if (Number.isFinite(value))
+        {
+            const normalized = (value / scale - low) / span
+            data[index] = reversed ? 1 - normalized : normalized
+        }
+    }
+    return data
+}
 
 export default class VolumeMap
 {
-    constructor()
+    computeTensor(volume, scale, local)
     {
-        this.computes = new Computes()
-        this.configs = this.computes.configs
-        this.resources = this.computes.resources
-    }
+        this.sourceDimensions = volume.dimensions
+        this.dimensions = new THREE.Vector3().fromArray(volume.dimensions)
+        this.spacing = new THREE.Vector3().fromArray(volume.spacing)
+        this.size = new THREE.Vector3().fromArray(volume.size)
+        const shape = [...volume.dimensions].reverse()
+        const data = local ? normalizeLocal(volume) : new Float32Array(volume.data)
+        let tensor = tf.tensor3d(data, shape)
 
-    setVolume()
-    {
-        this.volume = this.resources.items.volume
-        this.shape = this.volume.dimensions.toReversed()
-        this.dimensions = new THREE.Vector3().fromArray(this.volume.dimensions)
-        this.spacing = new THREE.Vector3().fromArray(this.volume.spacing)
-        this.size = new THREE.Vector3().fromArray(this.volume.size)
-    }
-
-    computeMinMax()
-    {
-        console.time('computeMinMax') 
-        const minValue = tf.min(this.tensor)
-        const maxValue = tf.max(this.tensor)
-
-        this.minValue = minValue.arraySync()
-        this.maxValue = maxValue.arraySync()
-
-        tf.dispose([minValue, maxValue])
-        console.timeEnd('computeMinMax') 
-    }
-
-    normalizeTensor()
-    {
-        console.time('normalizeTensor') 
-        const mapped = map3d(this.tensor, this.minValue, this.maxValue)
-        this.tensor.dispose()
-        this.tensor = mapped  
-        console.timeEnd('normalizeTensor')  
-    }
-
-    resizeTensor()
-    {
-        console.time('resizeTensor') 
-
-        const shape = this.volume.dimensions.toReversed()
-        const spacing = this.volume.spacing.toReversed()
-
-        const newShape = shape.map((x) => Math.ceil(this.configs.downscaleFactor * x))
-        const newSpacing = spacing.map((x, i) => shape[i]/newShape[i] * x)
-        const resized = resizeTrilinear(this.tensor, newShape, false, true)
-        this.tensor.dispose()
-
-        this.shape = newShape
-        this.dimensions.fromArray(newShape.toReversed())
-        this.spacing.fromArray(newSpacing.toReversed())
-        this.tensor = resized
-
-        console.timeEnd('resizeTensor') 
-    }
-
-    computeTensor()
-    {
-        console.time('computeTensor') 
-        
-        this.setVolume()
-        const shape = this.volume.dimensions.toReversed()
-        const data = new Float32Array(this.volume.data)
-        this.tensor = tf.tensor3d(data, shape)
-
-        this.computeMinMax()
-        this.normalizeTensor()
-
-        if (this.configs.downscaleEnabled)
+        // Keep the bundled scan's original normalization and high-detail resampling.
+        if (!local)
         {
-            this.resizeTensor()
+            const min = tf.min(tensor).arraySync()
+            const max = tf.max(tensor).arraySync()
+            const normalized = min === max ? tf.zeros(shape) : map3d(tensor, min, max)
+            tensor.dispose()
+            tensor = normalized
         }
 
-        // this.tensor.dispose()
-        // this.tensor = TensorUtils.makeCartesianPlanes3d(this.shape, true)
-        // this.tensor = TensorUtils.makeCartesianAxes3d(this.shape, true)
-        // this.tensor = TensorUtils.makeBoundaryPlanes3d(this.shape, true)
+        if (scale < 1)
+        {
+            const newShape = shape.map(size => Math.ceil(scale * size))
+            const resized = resizeTrilinear(tensor, newShape, false, true)
+            tensor.dispose()
+            tensor = resized
+            const dimensions = [...newShape].reverse()
+            this.dimensions.fromArray(dimensions)
+            this.spacing.fromArray(volume.spacing.map((step, axis) => step * volume.dimensions[axis] / dimensions[axis]))
+        }
 
-        console.log(this)
-        console.timeEnd('computeTensor') 
+        this.tensor = tensor
     }
 
     computeTexture()
     {
-        console.time('computeTexture') 
-
-        if (! this.textureData)
+        const data = this.tensor.dataSync()
+        let half
+        if (typeof Float16Array === 'function')
         {
-            this.textureData = this.getTextureData()
+            half = new Uint16Array(new Float16Array(data).buffer)
+        }
+        else
+        {
+            half = new Uint16Array(data.length)
+            for (let index = 0; index < data.length; index++) half[index] = toHalfFloat(data[index])
         }
 
-        this.texture = new THREE.Data3DTexture(this.textureData, ...this.dimensions)
+        this.texture = new THREE.Data3DTexture(half, ...this.dimensions)
         this.texture.format = THREE.RedFormat
         this.texture.type = THREE.HalfFloatType
         this.texture.internalFormat = 'R16F'
@@ -111,61 +96,21 @@ export default class VolumeMap
         this.texture.generateMipmaps = false
         this.texture.needsUpdate = true
         this.texture.unpackAlignment = 2
-        console.timeEnd('computeTexture') 
     }
 
-    updateTexture()
+    tensorFromTexture()
     {
-        this.texture.image.data.set(this.getTextureData())
-        this.texture.needsUpdate = true
-    }
-
-    computeTextureData()
-    {
-        const data = this.tensor.dataSync()
-        
-        try 
-        {
-            const f16 = new Float16Array(data)
-            this.textureData = new Uint16Array(f16.buffer)
-        }
-        catch (error)
-        {
-            this.textureData = new Uint16Array(data.length)
-
-            for (let i = 0; i < data.length; i++) 
-            {
-                this.textureData[i] = toHalfFloat(data[i])
-            }
-        }
-    }
-
-    getTextureData()
-    {
-        const data = this.tensor.dataSync()
-
-        try 
-        {
-            const f16 = new Float16Array(data)
-            const u16 = new Uint16Array(f16.buffer)
-
-            return u16
-        }
-        catch (error)
-        {
-            const f16 = new Uint16Array(data.length)
-
-            for (let i = 0; i < data.length; i++) 
-            {
-                f16[i] = toHalfFloat(data[i])
-            }
-            return f16
-        }
+        // Reuse the resident volume's normalized samples for acceleration-only rebuilds.
+        const half = this.texture.image.data
+        const data = typeof Float16Array === 'function'
+            ? new Float32Array(new Float16Array(half.buffer, half.byteOffset, half.length))
+            : Float32Array.from(half, fromHalfFloat)
+        const { x, y, z } = this.dimensions
+        return tf.tensor3d(data, [z, y, x])
     }
 
     dispose()
     {
-        this.tensor?.dispose()
         this.texture?.dispose()
     }
 }

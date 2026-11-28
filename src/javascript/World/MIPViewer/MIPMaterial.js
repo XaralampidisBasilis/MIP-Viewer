@@ -58,8 +58,8 @@ export default function()
         u_shading: new THREE.Uniform
         ({
             colormap          : 0,
-            modulate_gradient : 1.0,
-            modulate_curvature: 1.0,
+            window_low        : 0.0,
+            window_high       : 1.0,
         }),
 
         u_debug: new THREE.Uniform

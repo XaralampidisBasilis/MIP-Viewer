@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import * as tf from '@tensorflow/tfjs'
 import * as DistanceMap from './GPGPUDistanceMap'
-import { computeBidirectionalShadowMap as computeBidirectionalShadowMap } from './GPGPUShadowMapFaces'
-// import { computeBidirectionalShadowMap } from './GPGPUShadowMapPaths'
+import { computeBidirectionalShadowMap as computeFaceShadowMap } from './GPGPUShadowMapFaces'
+import { computeBidirectionalShadowMap as computePathShadowMap } from './GPGPUShadowMapPaths'
 import { type Axis, type Octant, type Tuple } from '../../Utils/ShadowMapUtils'
 
 type DistanceVariant = 'isotropic' | 'unidirectional' | 'bidirectional'
@@ -241,16 +241,13 @@ function computeDistanceFromShadowMap(
 {
     switch (variant)
     {
-        case 'isotropic':
-            return DistanceMap.computeIsotropicDistanceMap(shadowMap, maxDistance, verbose)
-
-        case 'unidirectional':
-            return DistanceMap.computeUnidirectionalDistanceMap(shadowMap, axis, octant, maxDistance, verbose)
-
-        case 'bidirectional':
-            return DistanceMap.computeBidirectionalDistanceMap(shadowMap, axis, octant, maxDistance, verbose)
+        case 'isotropic': return DistanceMap.computeIsotropicDistanceMap(shadowMap, maxDistance, verbose)
+        case 'unidirectional': return DistanceMap.computeUnidirectionalDistanceMap(shadowMap, axis, octant, maxDistance, verbose)
+        case 'bidirectional': return DistanceMap.computeBidirectionalDistanceMap(shadowMap, axis, octant, maxDistance, verbose)
     }
 }
+
+type ShadowMapMethod = 'faces' | 'paths'
 
 export function computeDistanceMapData(
     volume: tf.Tensor3D,
@@ -261,9 +258,11 @@ export function computeDistanceMapData(
     blockSize: number,
     maxDistance: number,
     verbose: boolean = false,
+    shadowMapMethod: ShadowMapMethod = 'faces',
 ): Int32Array
 {
-    const shadowMap = computeBidirectionalShadowMap(volume, axis, octant, tolerance, blockSize)
+    const computeShadowMap = shadowMapMethod === 'paths' ? computePathShadowMap : computeFaceShadowMap
+    const shadowMap = computeShadowMap(volume, axis, octant, tolerance, blockSize)
     let distanceMap: tf.Tensor3D | undefined
 
     try
@@ -319,7 +318,6 @@ export function computeDistanceMapsPackedTexture(
     verbose: boolean = false,
 ): PackedDistanceTexture
 {
-    const textureFormat = DISTANCE_TEXTURE_FORMATS[encoding]
     const dimensions = computeTextureDimensions(volume, blockSize)
 
     if (verbose)
@@ -328,7 +326,41 @@ export function computeDistanceMapsPackedTexture(
     }
 
     const data = computeDistanceMapsPackedData(volume, variant, tolerance, blockSize, encoding, verbose)
- 
+    if (verbose)
+    {
+        console.timeEnd('computeDistanceMapsPackedTexture')
+    }
+    return createDistanceTexture(data, dimensions, encoding)
+}
+
+export async function buildDistanceMapsPackedTexture(
+    volume: tf.Tensor3D,
+    variant: DistanceVariant,
+    tolerance: number,
+    blockSize: number,
+    encoding: DistanceEncoding,
+    shadowMapMethod: ShadowMapMethod,
+    progress: (fraction: number) => Promise<void>,
+): Promise<PackedDistanceTexture>
+{
+    const maps: Int32Array[] = []
+    for (const { axis, octant } of DISTANCE_TARGETS)
+    {
+        // Yield between directions so the preview and progress can be painted.
+        await progress(maps.length / DISTANCE_TARGETS.length)
+        maps.push(tf.tidy(() => computeDistanceMapData(
+            volume, variant, axis, octant, tolerance, blockSize,
+            maxEncodableDistance(encoding, axis), false, shadowMapMethod,
+        )))
+    }
+    await progress(1)
+    const dimensions = computeTextureDimensions(volume, blockSize)
+    return createDistanceTexture(packDistanceMaps(maps as DistanceMaps, encoding), dimensions, encoding)
+}
+
+function createDistanceTexture(data: PackedDistanceMaps, dimensions: THREE.Vector3, encoding: DistanceEncoding): PackedDistanceTexture
+{
+    const textureFormat = DISTANCE_TEXTURE_FORMATS[encoding]
     const texture = new THREE.Data3DTexture(data as any, dimensions.x, dimensions.y, dimensions.z)
     texture.format = textureFormat.format as any
     texture.type = textureFormat.type as any 
@@ -338,11 +370,6 @@ export function computeDistanceMapsPackedTexture(
     texture.generateMipmaps = false
     texture.unpackAlignment = 1
     texture.needsUpdate = true
-
-    if (verbose)
-    {
-        console.timeEnd('computeDistanceMapsPackedTexture')
-    }
 
     return { data, texture, dimensions, encoding }
 }

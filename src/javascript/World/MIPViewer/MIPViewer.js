@@ -1,213 +1,82 @@
-import * as THREE from 'three'
+import { BoxGeometry, Data3DTexture, Mesh, RedIntegerFormat } from 'three'
 import Experience from '../../Experience'
-import EventEmitter from '../../Utils/EventEmitter'
 import Configs from '../../Configs'
 import MIPMaterial from './MIPMaterial'
 import { updateRaymarchUniforms } from './RaymarchUniforms'
 
-export default class MIPViewer extends EventEmitter
+export default class MIPViewer
 {
-    static instance = null
-
     constructor()
     {
-        super()
-   
-        if (MIPViewer.instance) 
-        {
-            return MIPViewer.instance
-        }
-        MIPViewer.instance = this
+        const { renderer, computes, configs, camera } = new Experience()
+        this.renderer = renderer
+        this.computes = computes
+        this.configs = configs
+        this.camera = camera
 
-        this.experience = new Experience()
-        this.scene = this.experience.scene
-        this.resources = this.experience.resources
-        this.renderer = this.experience.renderer
-        this.computes = this.experience.computes
-        this.debug = this.experience.debug
-        this.configs = this.experience.configs
-        this.camera = this.experience.camera
+        this.material = MIPMaterial()
+        this.mesh = new Mesh(new BoxGeometry(1, 1, 1), this.material)
 
-        this.setMesh()
+        // Some drivers keep the unsigned sampler active in unskipped variants.
+        this.emptyDistanceMap = new Data3DTexture(new Uint8Array(1), 1, 1, 1)
+        this.emptyDistanceMap.format = RedIntegerFormat
+        this.emptyDistanceMap.internalFormat = 'R8UI'
+        this.emptyDistanceMap.needsUpdate = true
     }
 
     start()
     {
-        this.setMaterial()
-        this.size = this.computes.volumeMap.size
-        this.mesh.scale.copy(this.size) // scaled the unit cube into physical/world size, using the volume actual size.
-        console.log(this)
+        const { volumeMap } = this.computes
+        this.mesh.scale.copy(volumeMap.size)
+
+        const { defines, uniforms } = this.material
+        defines.MAX_CELLS = volumeMap.dimensions.toArray().reduce((sum, size) => sum + size, -2)
+        defines.MAX_TRACES_IN_CELL = 3
+        defines.MAX_TRACES = defines.MAX_CELLS * (defines.MAX_TRACES_IN_CELL - 1)
+
+        uniforms.u_textures.value.volume_map = volumeMap.texture
+        const volume = uniforms.u_volume.value
+        volume.dimensions.copy(volumeMap.dimensions)
+        volume.spacing.copy(volumeMap.spacing)
+        volume.spacing_normalized.copy(volumeMap.spacing).normalize()
+        volume.inv_dimensions.fromArray(volume.dimensions.toArray().map(size => 1 / size))
+        this.applyConfig()
     }
 
     update()
     {
-        this.updateRaymarchUniforms()
-    }
-
-    setMesh()
-    {   
-        this.material = MIPMaterial()
-        this.uniforms = this.material.uniforms
-        this.defines = this.material.defines
-
-        this.geometry = new THREE.BoxGeometry(1, 1, 1)
-        this.mesh = new THREE.Mesh(this.geometry, this.material)
-    }
-
-    setMaterial()
-    {
-        this.setDefinesEnablers()
-        this.setDefinesMethods()
-        this.setDefinesIterators()
-        this.setUniformsTextures()
-        this.setUniformsVolume()
-        this.setUniformsShading()
-    }
-
-    updateRaymarchUniforms()
-    {
         updateRaymarchUniforms(this)
     }
 
-    setDefinesEnablers()
+    change({ key })
     {
+        if (key === 'colormap') this.setColormap()
+        else this.applyConfig()
+    }
+
+    setColormap()
+    {
+        this.material.uniforms.u_shading.value.colormap = Configs.Colormaps.indexOf(this.configs.colormap)
+    }
+
+    applyConfig()
+    {
+        const { defines, uniforms } = this.material
         const configs = this.configs
-        const defines = this.material.defines
-        defines.SKIPPING_ENABLED = Number(configs.skippingEnabled)
+        const map = this.computes.distanceMap
+
+        defines.MARCHING_METHOD = Configs.MarchingMethods.indexOf(configs.marchingMethod)
+        defines.SKIPPING_METHOD = Configs.SkippingMethods.indexOf(configs.skippingMethod)
         defines.DEBUG_ENABLED = Number(configs.debugEnabled)
-        this.material.needsUpdate = true
-    }
-
-    setDefinesMethods()
-    {
-        const configs = this.configs
-        const defines = this.material.defines
-        defines.MARCHING_METHOD = Configs.MarchingMethods.findIndex((x) => x === configs.marchingMethod)
-        defines.SKIPPING_METHOD = Configs.SkippingMethods.findIndex((x) => x === configs.skippingMethod)
-        defines.DISTANCE_VARIATION = Configs.DistanceVariations.findIndex((x) => x === configs.distanceVariation)
-        this.material.needsUpdate = true
-    }
-
-    setDefinesIterators()
-    {        
-        const defines = this.material.defines
-
-        defines.BLOCK_SIZE = this.configs.blockSize
-        defines.MAX_BLOCKS = this.computes.distanceMap.dimensions.toArray().reduce((y, x) => y + x, -2)
-        
-        defines.MAX_CELLS = this.computes.volumeMap.dimensions.toArray().reduce((y, x) => y + x, -2)
+        defines.DISTANCE_VARIATION = Configs.DistanceVariations.indexOf(configs.distanceVariation)
+        defines.SKIPPING_ENABLED = Number(configs.skippingEnabled && Boolean(map?.matches(configs)))
+        defines.BLOCK_SIZE = configs.blockSize
+        defines.MAX_BLOCKS = map ? map.dimensions.x + map.dimensions.y + map.dimensions.z - 2 : 1
         defines.MAX_CELLS_IN_BLOCK = defines.BLOCK_SIZE * 3 - 2
-
-        defines.MAX_TRACES_IN_CELL = 3
-        defines.MAX_TRACES = defines.MAX_CELLS * (defines.MAX_TRACES_IN_CELL - 1)
-        defines.MAX_TRACES_IN_BLOCK = defines.MAX_CELLS_IN_BLOCK *  (defines.MAX_TRACES_IN_CELL - 1)
-
-        this.material.needsUpdate = true
-
-        console.log(defines)
-    }
-
-    setUniformsTextures()
-    {
-        const uniforms = this.material.uniforms
-        uniforms.u_textures.value.volume_map = this.computes.volumeMap.texture
-        uniforms.u_textures.value.distance_map = this.computes.distanceMap.texture
-    }
-
-    setUniformsVolume()
-    {
-        const uniforms = this.material.uniforms
-        uniforms.u_volume.value.dimensions.copy(this.computes.volumeMap.dimensions)
-        uniforms.u_volume.value.spacing.copy(this.computes.volumeMap.spacing)
-        uniforms.u_volume.value.spacing_normalized.copy(this.computes.volumeMap.spacing).normalize()
-        uniforms.u_volume.value.block_size = this.configs.blockSize
-        uniforms.u_volume.value.inv_dimensions.fromArray(uniforms.u_volume.value.dimensions.toArray().map(x => 1/x))
-    }
-
-    setUniformsShading()
-    {
-        const uniforms = this.material.uniforms
-        uniforms.u_shading.value.colormap = Configs.Colormaps.findIndex((x) => x === this.configs.colormap)
-    }
-
-    change(event)
-    {
-        if      (event.key === 'blockSize'      ) this.onChangeBlockSize(event)
-        else if (event.key === 'downscaleFactor') this.onChangeDownscaleFactor(event)
-        else if (event.key === 'skippingMethod' ) this.onChangeSkippingMethod(event)
-        else if (event.key === 'marchingMethod' ) this.onChangeMarchingMethod(event)
-        else if (event.key === 'skippingEnabled') this.onChangeSkippingEnabled(event)
-        else if (event.key === 'colormap'       ) this.onChangeColormap(event)
-        
-        console.log(this)
-    }
-
-    onChangeBlockSize(event)
-    {
-        const uniforms = this.material.uniforms
-        uniforms.u_volume.value.block_size = this.configs.blockSize
-        uniforms.u_volume.value.blocked_dimensions.copy(this.computes.distanceMap.dimensions)
-        uniforms.u_textures.value.shadow_map.dispose()
-        uniforms.u_textures.value.shadow_map = this.computes.distanceMap.texture    
-        uniforms.u_textures.value.distance_map.dispose()
-        uniforms.u_textures.value.distance_map = this.computes.distanceMap.texture
-        this.setDefinesIterators()
-    }
-
-    onChangeDownscaleFactor(event)
-    {
-        const uniforms = this.material.uniforms
-        uniforms.u_textures.value.volume_map.dispose()
-        uniforms.u_textures.value.shadow_map.dispose()
-        uniforms.u_textures.value.distance_map.dispose()
-
-        this.material.dispose()
-        this.setMaterial()
-    }
-
-    onChangeSkippingMethod(event)
-    {
-        this.material.uniforms.u_textures.value.distance_map = this.computes.distanceMap.texture
-        this.material.defines.SKIPPING_METHOD = Configs.SkippingMethods.findIndex((x) => x === this.configs.skippingMethod)
+        defines.MAX_TRACES_IN_BLOCK = defines.MAX_CELLS_IN_BLOCK * (defines.MAX_TRACES_IN_CELL - 1)
+        uniforms.u_textures.value.distance_map = map?.texture ?? this.emptyDistanceMap
+        uniforms.u_volume.value.block_size = defines.BLOCK_SIZE
+        this.setColormap()
         this.material.needsUpdate = true
     }
-
-    onChangeMarchingMethod(event)
-    {
-        this.material.defines.MARCHING_METHOD = Configs.MarchingMethods.findIndex((x) => x === this.configs.marchingMethod)
-        this.material.needsUpdate = true
-    }
-
-    onChangeSkippingEnabled(event)
-    {
-        this.material.defines.SKIPPING_ENABLED = Number(this.configs.skippingEnabled)
-        this.material.needsUpdate = true
-    }
-
-    onChangeColormap(event)
-    {
-        this.material.uniforms.u_shading.value.colormap = Configs.Colormaps.findIndex((x) => x === this.configs.colormap)
-    }
-
-    destroy() 
-    {
-        this.camera?.off('change')
-
-        if (this.mesh) 
-        {
-            this.mesh.geometry.dispose()
-            this.mesh.material.dispose()
-            this.mesh = null
-        }
-
-        // Clean up references
-        this.scene = null
-        this.resources = null
-        this.renderer = null
-        this.camera = null
-        this.sizes = null
-        this.debug = null
-
-        console.log("MIPViewer destroyed")
-    } 
 }
