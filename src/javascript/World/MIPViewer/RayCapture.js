@@ -141,6 +141,7 @@ export default class RayCapture
         const [cells, traces, blocks, skips] = data.subarray(row + 8, row + 12)
         const mmPerStep = direction.clone().multiply(this.viewer.computes.volumeMap.spacing).length() * 1000
         const depthAt = distance => Math.max(0, (distance - volumeEntry) * (reversed ? -mmPerStep : mmPerStep))
+        const sweepDistanceAt = distance => (distance - start) * mmPerStep
         const pointAt = distance => origin.clone().addScaledVector(direction, distance)
         const blockVisits = Array.from({ length: recorded }, (_, index) => {
             const column = (headerColumns + index) * 4
@@ -156,7 +157,9 @@ export default class RayCapture
         })
         return {
             state, origin, direction, dominantAxis, signs, reversed, start, end, phase, peak, winner, tied: Boolean(tied), skipping,
-            depth: winner ? depthAt(data[row + 7]) : null, depthAt, pointAt, blockVisits, blockVisitCount,
+            depth: winner ? depthAt(data[row + 7]) : null,
+            winnerSweepDistance: winner ? sweepDistanceAt(data[row + 7]) : null,
+            sweepDistanceAt, pointAt, blockVisits, blockVisitCount,
             cells, traces, blocks, skips, fetches: data[12] + data[13], updates: data[14],
         }
     }
@@ -164,14 +167,12 @@ export default class RayCapture
     profile(ray)
     {
         const { uniforms } = this.profileMaterial
-        const start = ray.reversed ? ray.end : ray.start
-        const end = ray.reversed ? ray.start : ray.end
-        uniforms.u_profile_start.value.copy(ray.pointAt(start))
-        uniforms.u_profile_end.value.copy(ray.pointAt(end))
+        uniforms.u_profile_start.value.copy(ray.pointAt(ray.start))
+        uniforms.u_profile_end.value.copy(ray.pointAt(ray.end))
         const data = this.read(this.profileTarget, this.profileMaterial)
         const values = Array.from({ length: profileSamples }, (_, index) => data[index * 4])
         if (!values.every(Number.isFinite)) throw new Error('The GPU could not read back the intensity profile.')
-        return { values, start: ray.depthAt(start), end: ray.depthAt(end) }
+        return { values, start: 0, end: ray.sweepDistanceAt(ray.end) }
     }
 
     destroy()

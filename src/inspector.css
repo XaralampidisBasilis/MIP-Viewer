@@ -36,7 +36,10 @@
     min-width: 0;
     padding: 4px 6px;
     border: 1px solid var(--border);
+    border-top-color: var(--border-dark);
+    border-left-color: var(--border-dark);
     background: var(--field);
+    box-shadow: inset 1px 1px var(--toolstrip);
     color: var(--text);
     font: 14px var(--mono);
     text-align: center;
@@ -59,9 +62,9 @@
     height: 6px;
     transform: translateY(-50%);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    background: linear-gradient(to right, var(--field) var(--window-low, 0%),
-        var(--accent) var(--window-low, 0%) var(--window-high, 100%), var(--field) var(--window-high, 100%));
+    border-top-color: var(--border-dark);
+    background: linear-gradient(to right, var(--toolstrip) var(--window-low, 0%),
+        var(--accent) var(--window-low, 0%) var(--window-high, 100%), var(--toolstrip) var(--window-high, 100%));
 }
 .inspector .window-range input {
     position: absolute;
@@ -80,17 +83,19 @@
     width: 16px;
     height: 16px;
     box-sizing: border-box;
-    border: 2px solid var(--accent);
+    border: 1px solid var(--border-dark);
     border-radius: 50%;
-    background: var(--field);
+    background: var(--toolstrip);
+    box-shadow: var(--bevel);
 }
 .window-range input::-moz-range-thumb {
     width: 16px;
     height: 16px;
     box-sizing: border-box;
-    border: 2px solid var(--accent);
+    border: 1px solid var(--border-dark);
     border-radius: 50%;
-    background: var(--field);
+    background: var(--toolstrip);
+    box-shadow: var(--bevel);
 }
 .window-scale, .field-note, .profile-labels { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .field-note { margin: 0; }
@@ -112,20 +117,17 @@
 #ray-inspection, #profile-panel { display: grid; gap: 7px; }
 #ray-inspection { padding-top: 8px; border-top: 1px solid var(--border); }
 #ray-inspection-status:empty { display: none; }
-.ray-toolbar { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px 10px; }
-.ray-actions { display: flex; gap: 6px; }
-.ray-shape-select {
-    flex: 1 1 5.5rem;
-    max-width: 9.25rem;
-    margin-inline-start: auto;
-    padding: 3px 7px;
-    border: 1px solid var(--border);
-    background: var(--field);
-    color: var(--text);
-    font-size: 12px;
+.ray-shape-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ray-shape-setting select {
+    width: min(8rem, 50%);
 }
 @media (pointer: coarse) {
-    .ray-toolbar :is(button, select) { min-height: 36px; }
+    #ray-inspection :is(button, select) { min-height: 36px; }
 }
 .debug-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr); align-items: start; gap: 8px; }
 .debug-categories { display: grid; gap: 3px; min-width: 0; padding-right: 7px; border-right: 1px solid var(--border); }
@@ -175,7 +177,7 @@
     border-radius: 50%;
     background: transparent;
 }
-#profile-mip-point:hover, #profile-mip-point:focus-visible { outline: 1px solid #ff88a1; outline-offset: -4px; }
+#profile-mip-point:focus-visible { outline: 1px solid #ff88a1; outline-offset: -4px; }
 #profile-mip-point[aria-expanded="true"]::after {
     content: "";
     pointer-events: none;

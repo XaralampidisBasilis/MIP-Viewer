@@ -3,6 +3,7 @@ import { MAX_ENCODABLE_DISTANCES } from './Computes/Programs/ComputePackedDistan
 import OrientationCube from './Utils/OrientationCube'
 import RayGroupCube from './Utils/RayGroupCube'
 import TraversalLegend from './Utils/TraversalLegend'
+import ViewportGestures from './Utils/ViewportGestures'
 import WorkstationControls from './Utils/WorkstationControls'
 
 const diagnostics = {
@@ -52,7 +53,7 @@ export default class GUI
         this.cubeButtons = Array.from(document.querySelectorAll('[data-cube-overlay]'))
         this.legend = new TraversalLegend(this.elements, this.viewer, signal, () => experience.invalidate())
         this.orientation = new OrientationCube(this.elements['orientation-cube'], (normal, up, pointer) => {
-            experience.camera.animateAlignment(normal, up)
+            experience.camera.alignPhysical(normal, up)
             if (pointer) experience.canvas.focus({ preventScroll: true })
         }, signal)
         this.rayGroup = new RayGroupCube(this.elements['ray-group-cube'], (direction, pointer) => {
@@ -133,13 +134,15 @@ export default class GUI
     attachNavigation()
     {
         const { experience } = this
-        const { camera, canvas, world } = experience
-        this.listen('reset-view', 'click', () => world.startCameraFromViewer())
+        const { camera, canvas } = experience
+        this.gestures = new ViewportGestures(experience)
+        this.listen('fit-view', 'click', () => camera.fitView())
+        this.listen('reset-view', 'click', () => camera.resetView())
         this.listen(canvas, 'keydown', event => {
             if (!experience.scan || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
             switch (event.key)
             {
-                case 'Home': world.startCameraFromViewer(); break
+                case 'Home': camera.fitView(); break
                 case '=':
                 case '+': camera.zoomBy(1.15); break
                 case '-': camera.zoomBy(1 / 1.15); break
@@ -441,6 +444,7 @@ export default class GUI
     showScan(scan, map)
     {
         const { elements } = this
+        this.gestures.cancel()
         elements['scan-title'].textContent = scan.title
         elements['scan-description'].textContent = scan.local ? 'Local NIfTI' : 'Bundled CTA · ' + scan.label
         const readouts = {
@@ -455,7 +459,8 @@ export default class GUI
         elements['volume-spacing'].textContent = readouts['voxel-spacing']
         elements['volume-size'].textContent = millimeters(map.size)
         this.setMapTiming()
-        for (const id of ['window-fields', 'settings-fields', 'reset-view', 'capture-view', 'fullscreen-toggle', 'fps-toggle', 'open-volume-parameters'])
+        for (const id of ['window-fields', 'settings-fields', 'fit-view', 'reset-view',
+            'capture-view', 'fullscreen-toggle', 'fps-toggle', 'open-volume-parameters'])
             elements[id].disabled = false
         for (const button of this.spaceButtons) button.disabled = false
         this.syncViewer()

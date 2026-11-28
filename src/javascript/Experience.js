@@ -86,7 +86,7 @@ export default class Experience
     loadLocal(file)
     {
         if (this.loading) return
-        return this.loadScan({ title: file.name, local: true, scale: 1 }, () => {
+        return this.loadScan({ title: file.name, local: true }, () => {
             if (!/\.nii(\.gz)?$/i.test(file.name)) throw new Error('Choose a .nii or .nii.gz file.')
             return file.arrayBuffer()
         })
@@ -113,8 +113,7 @@ export default class Experience
             if (volume.dimensions.some(size => size > textureLimit))
                 throw new Error(`This device supports up to ${textureLimit} voxels per texture axis.`)
 
-            const scale = scan.scale ?? (this.configs.downscaleEnabled ? this.configs.downscaleFactor : 1)
-            prepared = await this.computes.prepare(volume, scale, scan.local, async stage => {
+            prepared = await this.computes.prepare(volume, scan.local, async stage => {
                 loadStatus(stage)
                 await this.paintProgress()
             }, fraction => this.showBuildProgress(fraction))

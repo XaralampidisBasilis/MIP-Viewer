@@ -74,7 +74,8 @@
             <div class="viewport" id="viewport">
                 <canvas class="webgl" tabindex="0" aria-label="3D projection of the current scan" aria-describedby="navigation-help"></canvas>
                 <div class="viewport-actions navigation-actions" role="group" aria-label="View controls">
-                    <button type="button" id="reset-view" title="Fit scan (Home)" disabled>Fit</button>
+                    <button type="button" id="fit-view" title="Fit scan at the current angle (Home)" disabled>Fit</button>
+                    <button type="button" id="reset-view" title="Restore the startup angle and fit the scan" disabled>Reset view</button>
                 </div>
                 <div class="viewport-overlays">
                     <div id="orientation-control" role="group" aria-label="Align camera to patient orientation" hidden>
@@ -180,16 +181,17 @@
                     <div class="control-group">
                         <label class="check-setting"><input type="checkbox" id="show-ray"> Ray inspection</label>
                         <div id="ray-inspection" hidden>
-                            <div class="ray-toolbar">
-                                <div class="ray-actions" role="group" aria-label="Ray actions">
-                                    <button type="button" id="select-ray" aria-pressed="false">Select ray</button>
-                                    <button type="button" id="clear-ray" disabled>Clear</button>
-                                </div>
-                                <select class="ray-shape-select" id="skipped-region-shape" aria-label="Skipped regions">
-                                    <option value="box">Box</option>
-                                    <option value="stepped" selected>Pyramid</option>
-                                </select>
+                            <div class="button-row" role="group" aria-label="Ray actions">
+                                <button type="button" id="select-ray" aria-pressed="false">Select ray</button>
+                                <button type="button" id="clear-ray" disabled>Clear</button>
                             </div>
+                            <label class="select-setting ray-shape-setting">
+                                <span>Skipped regions</span>
+                                <select id="skipped-region-shape">
+                                    <option value="box" selected>Box</option>
+                                    <option value="stepped">Pyramid</option>
+                                </select>
+                            </label>
                             <p id="ray-inspection-status" class="field-note" role="status"></p>
                         </div>
                     </div>
@@ -216,11 +218,11 @@
             <div class="ray-results-body" id="ray-results-body">
                 <div id="profile-panel" hidden>
                     <div class="profile-chart" id="profile-chart">
-                        <canvas id="ray-profile" width="480" height="260" role="img" aria-label="Normalized intensity versus distance from volume entry. Hover over or activate the pink point to see the MIP value. Shading marks skipped intervals."></canvas>
+                        <canvas id="ray-profile" width="480" height="260" role="img" aria-label="Normalized intensity versus distance from the GPU sweep start. Hover over or activate the pink point to see the MIP value. Shading marks skipped intervals."></canvas>
                         <button type="button" id="profile-mip-point" aria-label="MIP point details" aria-controls="profile-mip-details" aria-expanded="false" hidden></button>
                         <output id="profile-mip-details" role="status" hidden></output>
                     </div>
-                    <div class="profile-labels"><span id="profile-start"></span><span>Depth (mm)</span><span id="profile-end"></span></div>
+                    <div class="profile-labels"><span id="profile-start"></span><span>Distance (mm)</span><span id="profile-end"></span></div>
                 </div>
                 <p class="field-note" id="ray-profile-unavailable" role="status" hidden></p>
                 <table class="ray-summary" id="ray-summary">
@@ -239,7 +241,7 @@
 
         <footer class="workstation-status" aria-label="Rendering status">
             <span class="viewer-status"><span id="status-dot" aria-hidden="true"></span><span id="viewer-state" role="status">Initializing WebGL2</span></span>
-            <span id="navigation-help">Drag to orbit · Shift-drag to pan · Scroll or pinch to zoom</span>
+            <span id="navigation-help">Left drag to orbit · Shift-drag or right drag to pan · Scroll or pinch to zoom</span>
             <details class="render-details" id="render-details">
                 <summary>Rendering details</summary>
                 <div class="render-readouts">
@@ -274,8 +276,9 @@
     <dialog id="navigation-dialog" aria-labelledby="navigation-heading">
         <form method="dialog"><button class="dialog-close" aria-label="Close navigation help">×</button></form>
         <h2 id="navigation-heading">Navigation help</h2>
-        <p>Drag to orbit around the scan. Shift-drag, right-drag, or drag with two fingers to pan. Scroll or pinch to zoom. Fit returns to the overview. With the viewport focused, Home fits and +/− zooms.</p>
-        <p>Click a visible orientation cube face or ray group quadrant to align the camera. In ray selection mode, click the viewport or press Enter on it to inspect the center pixel. Escape cancels selection.</p>
+        <p>Left drag to orbit around the scan center. Shift-drag, right-drag, or drag with two fingers to pan. Scroll or pinch to zoom toward the pointer or pinch midpoint.</p>
+        <p>Fit frames the scan at its current angle. Reset view restores the startup angle. With the viewport focused, Home fits and +/− zooms.</p>
+        <p>Click a visible orientation cube face or ray group quadrant to align the camera and keep the current focus and scale. In ray selection mode, click the viewport or press Enter on it to inspect the center pixel. Escape cancels selection.</p>
     </dialog>
     <dialog id="research-dialog" aria-labelledby="research-heading">
         <form method="dialog"><button class="dialog-close" aria-label="Close research information">×</button></form>

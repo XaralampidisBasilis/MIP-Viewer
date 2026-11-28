@@ -1,0 +1,245 @@
+<div id="ray-inspection-options" class="viz-carousel viz-dotted-background" aria-label="Five Ray inspection control layouts">
+  <section data-variant="Segmented" aria-label="Segmented controls">
+    <form class="ray-preview">
+      <label class="ray-header"><input type="checkbox" data-enable checked> Ray inspection</label>
+      <fieldset class="ray-body">
+        <div class="ray-actions">
+          <button class="ray-primary" type="button" data-pick>Select ray</button>
+          <button type="button" data-clear>Clear</button>
+        </div>
+        <div class="ray-field">
+          <span>Skipped regions</span>
+          <div class="ray-segments" role="radiogroup" aria-label="Skipped regions">
+            <label><input type="radio" name="shape" value="Box" checked>Box</label>
+            <label><input type="radio" name="shape" value="Pyramid">Pyramid</label>
+          </div>
+        </div>
+        <output data-state hidden aria-live="polite"></output>
+      </fieldset>
+    </form>
+  </section>
+
+  <section data-variant="Labeled dropdown" aria-label="Labeled dropdown controls" hidden>
+    <form class="ray-preview">
+      <label class="ray-header"><input type="checkbox" data-enable checked> Ray inspection</label>
+      <fieldset class="ray-body">
+        <div class="ray-actions">
+          <button class="ray-primary" type="button" data-pick>Select ray</button>
+          <button type="button" data-clear>Clear</button>
+        </div>
+        <label class="ray-inline">
+          Skipped regions
+          <select name="shape"><option selected>Box</option><option>Pyramid</option></select>
+        </label>
+        <output data-state hidden aria-live="polite"></output>
+      </fieldset>
+    </form>
+  </section>
+
+  <section data-variant="Shape previews" aria-label="Shape preview controls" hidden>
+    <form class="ray-preview">
+      <label class="ray-header"><input type="checkbox" data-enable checked> Ray inspection</label>
+      <fieldset class="ray-body">
+        <div class="ray-field">
+          <span>Skipped regions</span>
+          <div class="ray-choices" role="radiogroup" aria-label="Skipped regions">
+            <label><input type="radio" name="shape" value="Box" checked><span class="shape-box" aria-hidden="true"></span>Box</label>
+            <label><input type="radio" name="shape" value="Pyramid"><span class="shape-pyramid" aria-hidden="true"></span>Pyramid</label>
+          </div>
+        </div>
+        <div class="ray-actions">
+          <button class="ray-primary" type="button" data-pick>Select ray</button>
+          <button type="button" data-clear>Clear</button>
+        </div>
+        <output data-state hidden aria-live="polite"></output>
+      </fieldset>
+    </form>
+  </section>
+
+  <section data-variant="Selection first" aria-label="Selection-first controls" hidden>
+    <form class="ray-preview">
+      <label class="ray-header"><input type="checkbox" data-enable checked> Ray inspection</label>
+      <fieldset class="ray-body">
+        <button class="ray-primary ray-wide" type="button" data-pick>Select ray</button>
+        <div class="ray-inline ray-status">
+          <output data-state aria-live="polite">Ray selected</output>
+          <button class="ray-quiet" type="button" data-clear>Clear ray</button>
+        </div>
+        <label class="ray-inline">
+          Skipped regions
+          <select name="shape"><option selected>Box</option><option>Pyramid</option></select>
+        </label>
+      </fieldset>
+    </form>
+  </section>
+
+  <section data-variant="Compact disclosure" aria-label="Compact controls with a settings disclosure" hidden>
+    <form class="ray-preview">
+      <label class="ray-header"><input type="checkbox" data-enable checked> Ray inspection</label>
+      <fieldset class="ray-body">
+        <div class="ray-actions">
+          <button class="ray-primary" type="button" data-pick>Select ray</button>
+          <button type="button" data-clear>Clear</button>
+        </div>
+        <details class="ray-settings">
+          <summary>Skipped regions <span data-shape>Box</span></summary>
+          <div role="radiogroup" aria-label="Skipped regions">
+            <label><input type="radio" name="shape" value="Box" checked>Box</label>
+            <label><input type="radio" name="shape" value="Pyramid">Pyramid</label>
+          </div>
+        </details>
+        <output data-state hidden aria-live="polite"></output>
+      </fieldset>
+    </form>
+  </section>
+</div>
+
+<style>
+  #ray-inspection-options {
+    color-scheme: light dark;
+    --ray-panel: light-dark(#e8e6de, #36393e);
+    --ray-strip: light-dark(#d8d7d1, #2d3035);
+    --ray-field: light-dark(#f5f3ec, #282c31);
+    --ray-border: light-dark(#92958e, #747c84);
+    --ray-text: light-dark(#202629, #eeefed);
+    --ray-muted: light-dark(#485253, #c4c9ce);
+    --ray-accent: light-dark(#2c5171, #adc7dc);
+    --ray-accent-text: light-dark(#fff, #17252f);
+    --ray-selected: light-dark(#d7e4ea, #384e5e);
+  }
+  #ray-inspection-options > section { min-block-size: 286px; padding: 24px 16px; }
+  #ray-inspection-options .ray-preview {
+    box-sizing: border-box;
+    width: min(100%, 300px);
+    margin: 0 auto;
+    border: 1px solid var(--ray-border);
+    background: var(--ray-panel);
+    color: var(--ray-text);
+    font: 13px/1.35 'Segoe UI', system-ui, sans-serif;
+  }
+  #ray-inspection-options .ray-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--ray-border);
+    background: var(--ray-strip);
+    font-weight: 600;
+  }
+  #ray-inspection-options input { margin: 0; accent-color: var(--ray-accent); }
+  #ray-inspection-options .ray-body {
+    display: grid;
+    gap: var(--ray-spacing, 10px);
+    min-inline-size: 0;
+    margin: 0;
+    padding: 12px;
+    border: 0;
+  }
+  #ray-inspection-options .ray-actions,
+  #ray-inspection-options .ray-inline,
+  #ray-inspection-options .ray-segments,
+  #ray-inspection-options .ray-choices { display: flex; align-items: center; gap: 7px; }
+  #ray-inspection-options .ray-inline { justify-content: space-between; }
+  #ray-inspection-options .ray-field { display: grid; gap: 5px; }
+  #ray-inspection-options .ray-field > span,
+  #ray-inspection-options .ray-inline { font-weight: 600; }
+  #ray-inspection-options :is(button, select) {
+    min-height: 30px;
+    padding: 4px 10px;
+    border: 1px solid var(--ray-border);
+    border-radius: 2px;
+    background: var(--ray-field);
+    color: var(--ray-text);
+    font: inherit;
+  }
+  #ray-inspection-options button.ray-primary {
+    border-color: var(--ray-accent);
+    background: var(--ray-accent);
+    color: var(--ray-accent-text);
+    font-weight: 600;
+  }
+  #ray-inspection-options button.ray-primary[aria-pressed="true"] {
+    background: var(--ray-selected);
+    color: var(--ray-text);
+  }
+  #ray-inspection-options .ray-wide { width: 100%; }
+  #ray-inspection-options button.ray-quiet { border-color: transparent; background: transparent; color: var(--ray-accent); }
+  #ray-inspection-options :is(button, fieldset):disabled { opacity: 0.55; }
+  #ray-inspection-options .ray-segments { gap: 0; }
+  #ray-inspection-options :is(.ray-segments, .ray-choices) label {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 30px;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 4px 6px;
+    box-sizing: border-box;
+    border: 1px solid var(--ray-border);
+    background: var(--ray-field);
+  }
+  #ray-inspection-options .ray-segments label + label { margin-inline-start: -1px; }
+  #ray-inspection-options :is(.ray-segments, .ray-choices) label:has(input:checked) {
+    z-index: 1;
+    border-color: var(--ray-accent);
+    background: var(--ray-selected);
+    font-weight: 600;
+  }
+  #ray-inspection-options :is(.ray-segments, .ray-choices) label:has(input:focus-visible) { outline: 2px solid var(--ray-accent); outline-offset: 2px; z-index: 2; }
+  #ray-inspection-options :is(.ray-segments, .ray-choices) input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; }
+  #ray-inspection-options .ray-choices label { flex-direction: column; min-height: 54px; }
+  #ray-inspection-options :is(.shape-box, .shape-pyramid) { display: block; color: var(--ray-accent); }
+  #ray-inspection-options .shape-box { width: 20px; height: 17px; border: 2px solid currentColor; box-sizing: border-box; }
+  #ray-inspection-options .shape-pyramid { width: 26px; height: 18px; background: currentColor; clip-path: polygon(0 100%, 0 66%, 19% 66%, 19% 33%, 36% 33%, 36% 0, 64% 0, 64% 33%, 81% 33%, 81% 66%, 100% 66%, 100% 100%); }
+  #ray-inspection-options output { font-size: 12px; font-weight: normal; color: var(--ray-muted); }
+  #ray-inspection-options .ray-status { min-height: 30px; border-bottom: 1px solid var(--ray-border); }
+  #ray-inspection-options .ray-settings { border-top: 1px solid var(--ray-border); }
+  #ray-inspection-options summary { min-height: 30px; padding-top: 5px; box-sizing: border-box; }
+  #ray-inspection-options summary span { float: inline-end; font-weight: 600; }
+  #ray-inspection-options .ray-settings label { display: flex; align-items: center; gap: 7px; min-height: 30px; }
+  @media (pointer: coarse) {
+    #ray-inspection-options :is(button, select, summary, .ray-header, .ray-settings label, .ray-segments label) { min-height: 44px; }
+    #ray-inspection-options > section { min-block-size: 327px; }
+  }
+</style>
+
+<script>
+  (() => {
+    const root = document.getElementById('ray-inspection-options');
+    for (const form of root.querySelectorAll('.ray-preview')) {
+      const enabled = form.querySelector('[data-enable]');
+      const fields = form.querySelector('fieldset');
+      const pick = form.querySelector('[data-pick]');
+      const clear = form.querySelector('[data-clear]');
+      const status = form.querySelector('[data-state]');
+      const shapeLabel = form.querySelector('[data-shape]');
+      const persistentStatus = !status.hidden;
+      let picking = false;
+      let selected = true;
+      function render() {
+        fields.disabled = !enabled.checked;
+        pick.textContent = picking ? 'Cancel selection' : 'Select ray';
+        pick.setAttribute('aria-pressed', String(picking));
+        clear.disabled = !selected;
+        status.hidden = !persistentStatus && !picking && selected;
+        status.value = picking ? 'Click the viewport to select a ray.' : selected ? 'Ray selected' : 'No ray selected';
+        if (shapeLabel) shapeLabel.textContent = new FormData(form).get('shape') || 'Box';
+      }
+      form.addEventListener('submit', event => event.preventDefault());
+      form.addEventListener('change', event => {
+        if (event.target === enabled) picking = false;
+        render();
+      });
+      pick.addEventListener('click', () => { picking = !picking; render(); });
+      clear.addEventListener('click', () => { selected = false; picking = false; render(); pick.focus(); });
+      render();
+      if (globalThis.Tweak) {
+        const state = { spacing: 10 };
+        const tweak = new Tweak({ container: form, onChange: () => form.style.setProperty('--ray-spacing', state.spacing + 'px') });
+        tweak.addSlider(state, 'spacing', { label: 'Row spacing', min: 6, max: 16, unit: 'px' });
+      }
+    }
+  })();
+</script>

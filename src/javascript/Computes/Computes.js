@@ -17,7 +17,7 @@ export default class Computes
     get volumeMap() { return this.current?.volumeMap }
     get distanceMap() { return this.current?.distanceMap }
 
-    async prepare(volume, scale, local, stage, progress)
+    async prepare(volume, local, stage, progress)
     {
         const volumeMap = new VolumeMap()
         const maps = { volumeMap, distanceMap: null }
@@ -26,7 +26,7 @@ export default class Computes
         {
             await stage('Normalizing volume')
             tf.tidy(() => {
-                volumeMap.computeTensor(volume, scale, local)
+                volumeMap.computeTensor(volume, local)
                 tf.keep(volumeMap.tensor)
             })
 

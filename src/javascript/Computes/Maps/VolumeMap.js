@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import * as tf from '@tensorflow/tfjs'
-import { resizeTrilinear } from '../Programs/resizeTrillinear'
 import { map3d } from '../Programs/map3d'
 import { fromHalfFloat, toHalfFloat } from '../../Utils/DataUtils'
 
@@ -39,7 +38,7 @@ function normalizeLocal(volume)
 
 export default class VolumeMap
 {
-    computeTensor(volume, scale, local)
+    computeTensor(volume, local)
     {
         this.sourceDimensions = volume.dimensions
         this.patientOrientation = volume.patientOrientation
@@ -50,7 +49,7 @@ export default class VolumeMap
         const data = local ? normalizeLocal(volume) : new Float32Array(volume.data)
         let tensor = tf.tensor3d(data, shape)
 
-        // Keep the bundled scan's original normalization and high-detail resampling.
+        // Keep the bundled scan's original normalization.
         if (!local)
         {
             const min = tf.min(tensor).arraySync()
@@ -58,17 +57,6 @@ export default class VolumeMap
             const normalized = min === max ? tf.zeros(shape) : map3d(tensor, min, max)
             tensor.dispose()
             tensor = normalized
-        }
-
-        if (scale < 1)
-        {
-            const newShape = shape.map(size => Math.ceil(scale * size))
-            const resized = resizeTrilinear(tensor, newShape, false, true)
-            tensor.dispose()
-            tensor = resized
-            const dimensions = [...newShape].reverse()
-            this.dimensions.fromArray(dimensions)
-            this.spacing.fromArray(volume.spacing.map((step, axis) => step * volume.dimensions[axis] / dimensions[axis]))
         }
 
         this.tensor = tensor

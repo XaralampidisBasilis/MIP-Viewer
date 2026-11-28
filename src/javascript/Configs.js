@@ -27,13 +27,10 @@ export default class Configs extends EventEmitter
 
         this.adaptivePixelRatioEnabled = false
         
-        this.downscaleEnabled = true
-        this.downscaleFactor = 0.8
-        
         this.errorTolerance = 0.01
         this.blockSize = 2
         
-        this.distanceVariation = '8bit'
+        this.distanceVariation = '5bit'
         this.marchingMethod = 'cells'
         this.shadowMapMethod = 'faces'
         this.colormap = 'viridis'
@@ -83,11 +80,6 @@ export default class Configs extends EventEmitter
         if (key === 'blockSize' && (!Number.isInteger(value) || value <= 0)) 
         {
             console.warn(`blockSize must be a positive integer (got ${value})`)
-            return
-        }
-        if (key === 'downscaleFactor' && (typeof value !== 'number' || value <= 0 || value > 1)) 
-        {
-            console.warn(`downscaleFactor must be in (0,1] (got ${value})`)
             return
         }
         if (key.endsWith('Enabled') && typeof value !== 'boolean') 

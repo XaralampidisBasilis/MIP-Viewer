@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Group, Points, PointsMaterial, Vector2 } from 'three'
+import { BufferGeometry, CanvasTexture, Color, Group, Points, PointsMaterial, SRGBColorSpace, Vector2 } from 'three'
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
@@ -6,6 +6,7 @@ import RayCapture from './RayCapture'
 
 const chooseRay = 'Select ray, then click the viewport. Orbit to inspect the path from the side.'
 const rayColor = '#ffffff'
+const markerOutline = '#371f2a'
 const skipColor = '#53c9f4'
 const candidateColor = '#ffbd57'
 const pathColors = new Map([rayColor, candidateColor, skipColor].map(color => [color, new Color(color).toArray()]))
@@ -130,8 +131,8 @@ function drawProfile(canvas, profile, ray)
     for (const visit of ray.blockVisits)
     {
         if (!visit.shadowed || visit.end <= visit.start) continue
-        const a = x(ray.depthAt(visit.start)), b = x(ray.depthAt(visit.end))
-        context.fillRect(Math.min(a, b), top, Math.abs(b - a), bottom - top)
+        const a = x(ray.sweepDistanceAt(visit.start)), b = x(ray.sweepDistanceAt(visit.end))
+        context.fillRect(a, top, b - a, bottom - top)
     }
     context.strokeStyle = '#d9dfd7'
     context.lineWidth = 3
@@ -148,7 +149,7 @@ function drawProfile(canvas, profile, ray)
     context.strokeRect(left, top, right - left, bottom - top)
     if (ray.winner)
     {
-        const peakX = Math.min(right, Math.max(left, x(ray.depth)))
+        const peakX = Math.min(right, Math.max(left, x(ray.winnerSweepDistance)))
         const peakY = y(ray.peak)
         context.fillStyle = '#ff88a1'
         context.strokeStyle = '#381f2b'
@@ -250,6 +251,7 @@ export default class RayTraversalOverlay
     select(clientX, clientY)
     {
         const { canvas } = this.experience
+        this.experience.camera.interruptAlignment()
         const bounds = canvas.getBoundingClientRect()
         const resolution = this.viewer.material.uniforms.u_transform.value.resolution
         const x = Math.min(resolution.x - 1, Math.max(0, Math.floor((clientX - bounds.left) * resolution.x / bounds.width)))
@@ -325,7 +327,6 @@ export default class RayTraversalOverlay
         const { dimensions } = this.viewer.computes.volumeMap
         const local = position => position.divide(dimensions).addScalar(-0.5)
         const at = distance => local(ray.pointAt(distance))
-        const endpoints = [at(ray.start), at(ray.end)]
         const shadowedOutlines = [], candidateBoxes = [], spans = []
         const intersections = new Set()
         const visited = new Set()
@@ -382,14 +383,12 @@ export default class RayTraversalOverlay
         const points = Array.from(intersections, at)
         this.addPoints(points, '#211d20', 8, 5)
         this.addPoints(points, rayColor, 5, 6)
-        this.addPoints(endpoints, '#211d20', 11, 7)
-        this.addPoints(endpoints, rayColor, 8, 8)
-        if (ray.winner)
-        {
-            const winner = local(ray.winner.clone())
-            this.addPoints([winner], '#371f2a', 14, 9)
-            this.addPoints([winner], '#ff88a1', 10, 10)
-        }
+        const start = at(ray.start)
+        const end = at(ray.end)
+        this.addMarker([start, end], rayColor, 10, 7)
+        if (ray.winner) this.addMarker([local(ray.winner.clone())], '#ff88a1', 10, 9)
+        this.addEndpointLabel(start, 'Start', -16)
+        this.addEndpointLabel(end, 'End', 16)
     }
 
     showSummary(ray)
@@ -422,6 +421,12 @@ export default class RayTraversalOverlay
         this.group.add(lines)
     }
 
+    addMarker(positions, color, size, order)
+    {
+        this.addPoints(positions, markerOutline, size + 4, order)
+        this.addPoints(positions, color, size, order + 1)
+    }
+
     addPoints(positions, color, size, order)
     {
         if (!positions.length) return
@@ -438,6 +443,31 @@ export default class RayTraversalOverlay
         this.group.add(points)
     }
 
+    addEndpointLabel(position, text, offsetY)
+    {
+        const size = 64
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = size * 2
+        const context = canvas.getContext('2d')
+        if (!context) return
+        context.scale(2, 2)
+        context.font = '600 13px system-ui'
+        context.textAlign = 'center'
+        context.textBaseline = 'middle'
+        context.lineWidth = 3
+        context.lineJoin = 'round'
+        context.strokeStyle = markerOutline
+        context.fillStyle = rayColor
+        context.strokeText(text, size / 2, size / 2 + offsetY)
+        context.fillText(text, size / 2, size / 2 + offsetY)
+        const map = new CanvasTexture(canvas)
+        map.colorSpace = SRGBColorSpace
+        const material = new PointsMaterial({ map, size, sizeAttenuation: false, transparent: true, depthTest: false, depthWrite: false })
+        const label = new Points(new BufferGeometry().setFromPoints([position]), material)
+        label.renderOrder = 11
+        this.group.add(label)
+    }
+
     showProfile(profile)
     {
         const elements = this.elements
@@ -452,8 +482,8 @@ export default class RayTraversalOverlay
             elements['profile-mip-details'].textContent = formatPeak(this.result)
         }
         elements['profile-panel'].hidden = false
-        elements['profile-start'].textContent = profile.start.toFixed(2)
-        elements['profile-end'].textContent = profile.end.toFixed(2)
+        elements['profile-start'].textContent = `Start ${profile.start.toFixed(2)}`
+        elements['profile-end'].textContent = `End ${profile.end.toFixed(2)}`
         this.profile = profile
     }
 
@@ -469,6 +499,7 @@ export default class RayTraversalOverlay
         for (const child of [...this.group.children])
         {
             child.geometry.dispose()
+            child.material.map?.dispose()
             child.material.dispose()
             this.group.remove(child)
         }

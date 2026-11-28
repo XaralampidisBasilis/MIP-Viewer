@@ -1,4 +1,3 @@
-import { Vector3 } from 'three'
 import Experience from '../Experience'
 import MIPViewer from './MIPViewer/MIPViewer'
 
@@ -22,9 +21,7 @@ export default class World
     startCameraFromViewer()
     {
         const { size, patientOrientation } = this.viewer.computes.volumeMap
-        const display = this.viewer.mesh.scale
-        const scale = Math.cbrt(display.x / size.x * display.y / size.y * display.z / size.z)
-        this.camera.frameBounds(new Vector3(), display, scale, patientOrientation)
+        this.camera.frameBounds(this.viewer.mesh.position, this.viewer.mesh.scale, size, patientOrientation)
     }
 
     update()
