@@ -16,6 +16,7 @@ type PackedDistanceTexture =
     texture: THREE.Data3DTexture
     dimensions: THREE.Vector3
     encoding: DistanceEncoding
+    buildMilliseconds?: number
 }
 type DistanceTextureFormat =
 {
@@ -42,7 +43,7 @@ const DISTANCE_TARGETS: Tuple<{ axis: Axis, octant: Octant }, 12> =
     { axis: 'z', octant: '--+' },
 ]
 
-const MAX_ENCODABLE_DISTANCES: Record<DistanceEncoding, MaxDistances> =
+export const MAX_ENCODABLE_DISTANCES: Record<DistanceEncoding, MaxDistances> =
 {
     '1bit' : { x: 1,    y: 1,    z: 1    },
     '5bit' : { x: 31,   y: 31,   z: 63   },
@@ -344,18 +345,24 @@ export async function buildDistanceMapsPackedTexture(
 ): Promise<PackedDistanceTexture>
 {
     const maps: Int32Array[] = []
+    let buildMilliseconds = 0
     for (const { axis, octant } of DISTANCE_TARGETS)
     {
         // Yield between directions so the preview and progress can be painted.
         await progress(maps.length / DISTANCE_TARGETS.length)
+        const start = performance.now()
         maps.push(tf.tidy(() => computeDistanceMapData(
             volume, variant, axis, octant, tolerance, blockSize,
             maxEncodableDistance(encoding, axis), false, shadowMapMethod,
         )))
+        buildMilliseconds += performance.now() - start
     }
     await progress(1)
+    const start = performance.now()
     const dimensions = computeTextureDimensions(volume, blockSize)
-    return createDistanceTexture(packDistanceMaps(maps as DistanceMaps, encoding), dimensions, encoding)
+    const result = createDistanceTexture(packDistanceMaps(maps as DistanceMaps, encoding), dimensions, encoding)
+    result.buildMilliseconds = buildMilliseconds + performance.now() - start
+    return result
 }
 
 function createDistanceTexture(data: PackedDistanceMaps, dimensions: THREE.Vector3, encoding: DistanceEncoding): PackedDistanceTexture

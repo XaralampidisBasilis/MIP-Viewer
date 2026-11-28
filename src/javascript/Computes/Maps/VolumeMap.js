@@ -42,6 +42,7 @@ export default class VolumeMap
     computeTensor(volume, scale, local)
     {
         this.sourceDimensions = volume.dimensions
+        this.patientOrientation = volume.patientOrientation
         this.dimensions = new THREE.Vector3().fromArray(volume.dimensions)
         this.spacing = new THREE.Vector3().fromArray(volume.spacing)
         this.size = new THREE.Vector3().fromArray(volume.size)

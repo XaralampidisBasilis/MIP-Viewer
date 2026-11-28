@@ -11,6 +11,10 @@ trace.position = distanceToPosition(trace.distance);
 // set value
 trace.value = sampleVolume(trace.position);
 
+#ifdef RAY_CAPTURE
+captureTrace(trace.distance, trace.value);
+#endif
+
 // update stats
 #if DEBUG_ENABLED == 1
 

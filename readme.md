@@ -1,40 +1,35 @@
 # MIPViewer
 
-MIPViewer is a browser-based research workbench for maximum intensity projection (MIP) of 3D NIfTI volumes. It opens a head-and-neck CT angiogram and lets you inspect both the projection and the work the GPU does to compute it.
+MIPViewer is a WebGL2 research workstation for maximum intensity projections (MIP) of scalar 3D NIfTI volumes. It opens a bundled head-and-neck CT angiogram and lets you inspect how the GPU computes each projection.
 
-[Open the GitHub Pages demo](https://xaralampidisbasilis.github.io/MIP-Viewer/) · [MIP fragment shader](src/shaders/mip_viewer/fragment.glsl) · [Reference papers](static/paper/references/)
-
-![MIPViewer workbench showing the bundled head-and-neck CTA preview, intensity window, and grid and frame readouts](static/images/mip-workbench.webp)
+[GitHub Pages demo](https://xaralampidisbasilis.github.io/MIP-Viewer/) · [MIP fragment shader](src/shaders/mip_viewer/fragment.glsl) · [Reference papers](static/paper/references/)
 
 ## Explore the scan
 
-1. Open the viewer in a desktop browser with hardware-accelerated WebGL2. It starts with the **10.8 MiB CTA preview**. Choose **Scan → High detail** to download the **83.8 MiB** scan and use the original demo’s higher-resolution render grid.
-2. Drag to orbit, scroll or pinch to zoom, and right-drag or use two fingers to pan. **Reset view** returns to the opening angle and fits the scan to the viewport.
-3. The viewer opens on **Display**. Adjust **Intensity floor** and **Intensity ceiling** together to set the contrast, or choose a different colormap. The window uses normalized intensities from 0 to 1.
-4. Select **Open CT file** in the header or the **Scan** tab to load a single scalar 3D `.nii` or `.nii.gz` file. The browser processes it locally. Use **Load bundled CTA** to return to the demo.
+- **File** opens a local `.nii` or `.nii.gz` file, switches between the bundled CTA preview (10.8 MiB) and detail (83.8 MiB), or returns to the preview. Local files are processed in the browser.
+- **View** resets the orthographic camera, switches light and dark themes, and selects physical **World** or unit-spaced **Grid** coordinates. In **Orbit** mode, drag to rotate, scroll or pinch to zoom, and right-drag or drag with two fingers to pan. In **Fly** mode, focus the viewport and use W/A/S/D to move, R/F to rise or descend, and Q/E to roll. Drag or use the arrow keys to look. Hold Shift for finer movement or Space to move faster. Click a visible orientation cube face or focus it and press Enter or Space to align to that patient view at the current zoom.
+- **Controls** opens the Rendering, Display, Overlays, and Debug panels. The normalized intensity floor and ceiling stay visible above them. Window and colormap edits change how the peak is displayed.
+- **Help** lists volume parameters, navigation, and MIP research. Open **Rendering details** in the footer for the source and render grids, physical spacing, drawing-buffer size, and **Measure FPS**. Rendering stops at rest when FPS measurement is off.
 
-| Tab | Controls |
-| --- | --- |
-| **Projection** | Cell or trace traversal, empty-space skipping toggle, distance or shadow-flag traversal, face extrema or discrete-path shadow maps, and 1–8 voxel blocks |
-| **Display** | Intensity floor and ceiling, colormap, and reduced drawing resolution during camera motion |
-| **Scan** | Open a local CT file, choose preview or high detail, and return to the bundled CTA |
-| **Debug** | Master diagnostics toggle, winning-sample depth, position and gradients, texture fetch counts, and advanced shader diagnostics |
+Use the viewport controls for fullscreen and a fresh PNG with the visible WebGL overlays, orientation cube, and counter legend. **Controls → Display → View** offers **MIP**, **MIP depth**, and **Fetches**. In **Controls → Debug**, enable debug and choose a category to browse its diagnostics. Edit or reset the counter legend maximum to change the Turbo color scale for the current counter.
 
-Use **Left Arrow** and **Right Arrow** to switch tabs from the keyboard. **Home** and **End** jump to the first and last tabs. With **Enable diagnostics** on, the viewport provides shortcuts for **MIP**, **MIP depth**, and **Fetches**. Turn it off to return to the standard projection and hide the shader views and advanced controls.
+## Rendering and acceleration
 
-In **Projection**, choose a shadow-map method and block size, then select **Apply map settings**. Face extrema uses the face propagation from the [shadow-map method notes](shadow_distance_methods.tex). Discrete paths uses the existing vertex-path propagation. The running projection uses the previous map until a rebuild completes. With skipping off, the viewer saves the settings and waits to build the map until skipping is enabled.
+Cell traversal maximizes a cubic approximation of the trilinear interpolant in each traversed cell. Trace traversal tests discrete samples. Block skipping uses directional shadow maps generated by face extrema or discrete paths. Shadow flags step one block at a time. Distance maps can skip longer ray intervals.
 
-The readouts show the source and render grids, render-grid spacing, and the current drawing-buffer size. The frame meter reports submitted frames per second during sustained interaction. Turn on **Measure FPS** to continue drawing and sampling at rest. With the toggle off, the viewer pauses drawing when idle.
+In **Rendering**, choose a block size, shadow map, max distance, and error tolerance in percent. **Max distance** lists the limits in blocks in X, Y, Z order. The ray's dominant axis sets the limit. The one-block limit uses shadow flags. Select **Rebuild** to build and apply the settings shown, including while block skipping is off. The previous projection stays usable until the replacement is uploaded. Preprocessing time includes reconstruction of the normalized tensor, shadow and distance kernels, their synchronous GPU readbacks, and packing. It excludes progress pauses, texture upload, and frame rendering.
 
-## How the renderer computes MIP
+When the camera's near plane clips the volume, the projection covers the portion in front of that plane. Skipping and the candidate-block overlay resume once the whole volume is in front of the camera.
 
-1. **Prepare the volume.** The NIfTI loader reads scalar voxels, dimensions, and spacing. TensorFlow.js prepares the normalized volume and the packed block acceleration map. Three.js uploads them as 3D textures.
-2. **Find the maximum.** For each pixel, the WebGL2 fragment shader intersects an orthographic ray with the volume bounds. In cell mode it reconstructs the trilinear interpolant along the ray segment as a cubic and evaluates the segment maximum. It keeps the largest intensity encountered along the ray. Block distance or shadow data can accelerate traversal.
-3. **Color the result.** The display window maps the winning intensity into the chosen colormap. Diagnostic views visualize intermediate values such as the winning sample’s depth and the number of texture fetches.
+## Inspect a ray
 
-![Texture-fetch diagnostic for the CTA preview with shader debug controls visible](static/images/mip-fetches.webp)
+In **Overlays**, enable the volume box, orientation cube, or **Candidate blocks**. The candidate overlay draws opaque amber faces using the committed map for the current ray direction and tolerance. **Hide projection** isolates the enabled overlays. Candidate blocks are available in full-volume mode when a matching map exists.
 
-*The Fetches view colors pixels by the combined volume and acceleration-texture fetch count relative to the shader’s traversal limits.*
+Enable **Ray inspection**, choose **Select ray**, then click the viewport. Press Enter with the viewport focused to inspect its center. Escape cancels selection. **Clear** removes the selected ray. The ray stays attached to the volume as you orbit or switch coordinate space. It is recaptured when traversal settings or maps change and cleared when a new scan opens.
+
+Amber boxes show visited candidate blocks. Cyan outlines trace the exterior edges of shadowed regions. A shadow flag covers one block. A distance skip can cover several layers in a stepped region that widens along the dominant march axis. Cyan dots mark where each skipped interval begins and ends. White circles mark the ray's entry and exit, and the pink circle marks the winner.
+
+The collapsible **Ray results** panel shows the intensity profile, followed by the MIP value and physical depth and a summary table of traversal counts. Skipped blocks counts visits that triggered a skip. A single distance skip can cross multiple blocks. The profile shows 320 evenly spaced samples, shades skipped intervals, and marks the exact winner. A zero MIP value has no positive winner. The event display shows up to 4,096 visits, subject to the GPU's texture limit. The MIP value and counts still cover the whole march. Strict comparisons keep the first observed winner in internal march order when peaks tie. Float color targets are required for ray inspection. The projection and other overlays remain available when those targets are unavailable.
 
 ## Run locally
 
@@ -45,14 +40,27 @@ npm ci
 npm run dev
 ```
 
-Open the local address printed by Vite. Run `npm run build` to generate the static GitHub Pages build in `docs/`. To serve that production build locally, run `npx vite preview`. The build uses relative asset paths for the existing `/MIP-Viewer/` Pages address.
+Open the local address printed by Vite. `npm run build` uses `docs/` for GitHub Pages. For a verification build, pass `-- --outDir` followed by an absolute scratch directory. A build bundles the shader text. Verify traversal variants in a WebGL2 browser to check actual GPU compilation and projection results.
 
 To regenerate the preview from the bundled scan, run `node scripts/generate-cta-preview.mjs`. The script samples at half the source dimensions while preserving the scan’s physical extent.
 
+## WebGL2 verification
+
+The production bundle built into an absolute scratch directory. The browser checks used Chrome 158 with ANGLE Direct3D 11 on an AMD Radeon RX 9060 XT.
+
+- The Rendering panel rebuilt the selected settings with skipping on and off and retained the active map after an injected upload failure. In 48 frozen-ray comparisons spanning both shadow maps, all four skip limits, cell and trace traversal, and axis-parallel, reversed, and diagonal views, the maximum peak difference was about 0.00000006 and the winning depths agreed. A CTA preview ray with a 4 × 4 × 4 block and one-block skips used 1,424 fetches versus 1,957 with skipping off. The map took 3.44 s to preprocess.
+- The synthetic matrix covered default cell and trace traversal in axis-parallel, reversed, and diagonal views. It included 96 accelerated cases across both map producers, all four encodings, shadow flags, and distance skipping with two-voxel blocks, plus six live cases with skipping off. The unique peak intensities agreed between accelerated and unaccelerated capture, and the winning positions differed by less than 0.000001 render-grid unit.
+- Across 36 CTA preview comparisons with the default face producer and 8-bit distance format, the maximum live pixel to capture difference was about 0.002 in normalized intensity, around half an 8-bit display step. The largest active versus unaccelerated intensity difference was about 0.000063. Some winning depths moved slightly. The trace phase is seeded by the selected drawing-buffer pixel so the live and capture shaders use the same jitter at full and reduced resolution.
+- Flat, tied, missed, and truncated rays were exercised. A long trace captured 4,096 of 4,615 visits and retained the complete counters.
+- The optional **Uniform trace variation** with one-voxel blocks retained an acceleration discrepancy reproduced on baseline `8f6af5e`. For one diagonal synthetic ray, both skipping methods reported zero while unaccelerated traversal reported about 0.85. The measured difference exceeded the configured 0.01 shadow tolerance.
+- Browser checks also covered the bundled preview and detail, local NIfTI-1 and NIfTI-2, gzip, replacement and map rebuild failures (including an injected map error), keyboard focus, fullscreen and its fallback, PNG overlays, the 344 px layout, and idle rendering. Missing float-target support was simulated.
+
+After correctness checks, a short GPU timer sample on the same CTA preview, 959 × 698 buffer, camera, and cell settings measured median frames of 1.58 ms with distance skipping and 1.59 ms with skipping off. That sample is separate from preprocessing time.
+
 ## Research and credits
 
-MIPViewer is by Vasileios Xaralampidis. The [instructions for use](static/AI4HF-IFU-EN-MIPViewer.docx) describe its research and educational use. The repository includes [MIP rendering references](static/paper/references/) and [cardiac dataset source links](static/nifti/cardiac/source.txt).
+MIPViewer is by Vasileios Xaralampidis. The [instructions for use](static/AI4HF-IFU-EN-MIPViewer.docx) describe its research and educational use. The repository includes the [shadow-map method notes](shadow_distance_methods.tex), [MIP rendering references](static/paper/references/), and [cardiac dataset source links](static/nifti/cardiac/source.txt).
 
-The workbench design follows [ISOViewer](https://github.com/XaralampidisBasilis/ISO-Viewer). Its related isosurface research is documented in *High-Quality Analytic Isosurface Rendering for Web-Based Cardiac Imaging* (IEEE BIBE 2025). [Published paper](https://doi.org/10.1109/BIBE66822.2025.00019) · [Open-access manuscript](https://discovery.ucl.ac.uk/id/eprint/10227221/)
+The workstation design follows [ISOViewer](https://github.com/XaralampidisBasilis/ISO-Viewer). Its related isosurface research is documented in *High-Quality Analytic Isosurface Rendering for Web-Based Cardiac Imaging* (IEEE BIBE 2025). [Published paper](https://doi.org/10.1109/BIBE66822.2025.00019) · [Open-access manuscript](https://discovery.ucl.ac.uk/id/eprint/10227221/)
 
 [MIT License](LICENSE.txt)

@@ -11,6 +11,10 @@ if(block.prev_empty)
     // Update value
     trace.value = sampleVolume(trace.position);
 
+    #ifdef RAY_CAPTURE
+    captureTrace(trace.distance, trace.value);
+    #endif
+
     #if DEBUG_ENABLED == 1
 
         stats.num_volume_fetches += 1;

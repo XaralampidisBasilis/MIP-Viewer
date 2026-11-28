@@ -7,10 +7,12 @@ import Renderer from './Renderer'
 import World from './World/World'
 import Computes from './Computes/Computes'
 import GUI from './GUI'
+import RayTraversalOverlay from './World/MIPViewer/RayTraversalOverlay'
 import sources from './sources'
 
 const settleTime = 180
 const fpsInterval = 500
+const traversalSettings = new Set(['marchingMethod', 'skippingEnabled', 'bernsteinEnabled', 'variationEnabled'])
 
 // Allow the progress state to paint before synchronous GPU preparation.
 const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)))
@@ -27,9 +29,10 @@ export default class Experience
 
         this.canvas = canvas
         this.context = context
+        this.abort = new AbortController()
         this.scene = new Scene()
         this.configs = new Configs()
-        this.sizes = new Sizes(canvas)
+        this.sizes = new Sizes(canvas, this.abort.signal)
         this.camera = new Camera()
         this.renderer = new Renderer()
         this.computes = new Computes()
@@ -38,6 +41,7 @@ export default class Experience
         this.motionQuality = true
         this.measureFPS = false
         this.gui = new GUI(this)
+        this.rayInspection = new RayTraversalOverlay(this)
 
         this.sizes.on('resize', () => {
             this.camera.resize()
@@ -45,17 +49,31 @@ export default class Experience
             this.invalidate()
         })
         this.configs.on('change', event => {
-            if (this.scan) this.world.change(event)
+            if (this.scan)
+            {
+                this.world.change(event)
+                this.rayInspection.sync(traversalSettings.has(event.key))
+                this.gui.syncViewer()
+            }
             this.invalidate()
         })
         this.camera.on('change', () => {
             this.motionUntil = 0
             this.invalidate()
         })
-        this.camera.controls.addEventListener('change', () => {
+        this.camera.on('motion', () => {
             this.motionUntil = performance.now() + settleTime
             this.invalidate()
         })
+        this.camera.on('input', () => this.invalidate())
+        canvas.addEventListener('webglcontextlost', () => {
+            this.gui.setState('WebGL context lost. Reload the viewer.', 'error')
+            this.measureFPS = false
+            this.resetFPS()
+        }, { signal: this.abort.signal })
+        window.addEventListener('pagehide', event => {
+            if (!event.persisted) this.destroy()
+        }, { signal: this.abort.signal })
     }
 
     loadDemo(id)
@@ -86,10 +104,11 @@ export default class Experience
         {
             loadStatus(scan.local ? 'Reading local file' : 'Downloading CTA')
             const data = await read(event => {
-                if (event.lengthComputable && event.total > 0) gui.updateLoadProgress(event.loaded / event.total)
+                if (!this.destroyed && event.lengthComputable && event.total > 0) gui.updateLoadProgress(event.loaded / event.total)
             })
             loadStatus('Decoding NIfTI')
             await afterPaint()
+            if (this.destroyed) return
             const volume = this.loader.parse(data)
             const textureLimit = this.context.getParameter(this.context.MAX_3D_TEXTURE_SIZE)
             if (volume.dimensions.some(size => size > textureLimit))
@@ -98,10 +117,10 @@ export default class Experience
             const scale = scan.scale ?? (this.configs.downscaleEnabled ? this.configs.downscaleFactor : 1)
             prepared = await this.computes.prepare(volume, scale, scan.local, async stage => {
                 loadStatus(stage)
-                await afterPaint()
+                await this.paintProgress()
             }, fraction => this.showBuildProgress(fraction))
             loadStatus('Uploading textures')
-            await afterPaint()
+            await this.paintProgress()
             const textures = [prepared.volumeMap.texture]
             if (prepared.distanceMap) textures.push(prepared.distanceMap.texture)
             this.renderer.upload(textures)
@@ -111,24 +130,31 @@ export default class Experience
             prepared = null
             this.scan = scan
             this.motionUntil = 0
+            this.rayInspection.clear(true)
             this.world.start()
+            this.rayInspection.sync()
             gui.showScan(scan, this.computes.volumeMap)
             this.invalidate()
             this.computes.dispose(oldMaps)
-            gui.finishLoading()
         }
         catch (error)
         {
             this.computes.dispose(prepared)
+            if (this.destroyed) return
             gui.finishLoading(error)
-            if (this.scan?.id) gui.elements['scan-detail'].value = this.scan.id
             console.warn('Scan load failed', error)
+            return
         }
         finally
         {
             this.loading = false
-            gui.syncAcceleration()
+            if (!this.destroyed)
+            {
+                gui.syncAcceleration()
+                this.invalidate()
+            }
         }
+        gui.finishLoading()
     }
 
     setSkipping(enabled)
@@ -136,59 +162,67 @@ export default class Experience
         if (!this.scan || this.loading) return
 
         if (enabled && !this.computes.distanceMap?.matches(this.configs))
-            return this.rebuildAcceleration(this.configs)
+            return this.rebuildAcceleration(this.configs, true)
 
         this.configs.set('skippingEnabled', enabled)
-        this.gui.syncAcceleration()
     }
 
-    applyAccelerationSettings(blockSize, shadowMapMethod)
+    timeAcceleration(settings)
     {
-        if (!this.scan || this.loading || !Configs.BlockSizes.includes(blockSize) ||
-            !Configs.ShadowMapMethods.includes(shadowMapMethod)) return
+        if (!this.scan || this.loading || !Configs.BlockSizes.includes(settings.blockSize) ||
+            !Configs.ShadowMapMethods.includes(settings.shadowMapMethod) ||
+            !Configs.DistanceVariations.includes(settings.distanceVariation) ||
+            !Number.isFinite(settings.errorTolerance) || settings.errorTolerance < 0 || settings.errorTolerance > 1) return
 
-        const settings = { ...this.configs, blockSize, shadowMapMethod }
-        const currentMap = this.computes.distanceMap
-        if (this.configs.skippingEnabled && !currentMap?.matches(settings))
-            return this.rebuildAcceleration(settings)
-
-        const map = currentMap?.matches(settings) ? currentMap : null
-        this.installAcceleration(settings, map)
+        return this.rebuildAcceleration(settings, this.configs.skippingEnabled, true)
     }
 
-    async rebuildAcceleration(settings)
+    async rebuildAcceleration(settings, enabled, timed = false)
     {
         this.loading = true
         const gui = this.gui
+        if (timed) gui.setMapTiming()
         gui.showLoading('Building acceleration map', this.scan.title, true)
         let map
         let error
         try
         {
-            await afterPaint()
+            await this.paintProgress()
             map = await this.computes.rebuildAcceleration(settings, fraction => this.showBuildProgress(fraction))
+            if (this.destroyed) return
             this.renderer.upload([map.texture])
-            this.installAcceleration(settings, map, true)
+            this.installAcceleration(settings, map, enabled)
+            const { buildMilliseconds } = map
             map = null
+            if (timed) gui.setMapTiming(buildMilliseconds)
         }
         catch (cause)
         {
             error = cause
-            map?.dispose()
-            console.warn('Acceleration map rebuild failed', cause)
+            if (!this.destroyed) console.warn('Acceleration map rebuild failed', cause)
         }
         finally
         {
+            map?.dispose()
             this.loading = false
-            gui.finishLoading(error, true)
-            gui.syncAcceleration()
+            if (!this.destroyed)
+            {
+                gui.finishLoading(error, true)
+                this.invalidate()
+            }
         }
     }
 
     showBuildProgress(fraction)
     {
         this.gui.updateLoadProgress(fraction)
-        return afterPaint()
+        return this.paintProgress()
+    }
+
+    async paintProgress()
+    {
+        await afterPaint()
+        if (this.destroyed) throw new Error('The viewer has closed.')
     }
 
     installAcceleration(settings, map, enabled = this.configs.skippingEnabled)
@@ -197,40 +231,40 @@ export default class Experience
         this.computes.current.distanceMap = map
         this.configs.blockSize = settings.blockSize
         this.configs.shadowMapMethod = settings.shadowMapMethod
+        this.configs.distanceVariation = settings.distanceVariation
+        this.configs.errorTolerance = settings.errorTolerance
         this.configs.set('skippingEnabled', enabled)
-        this.gui.syncAcceleration(true)
         if (oldMap !== map) oldMap?.dispose()
     }
 
     invalidate()
     {
         this.uniformsDirty = true
-        if (this.scan && !this.frameRequest)
-            this.frameRequest = requestAnimationFrame(() => this.draw())
+        if (!this.destroyed && this.scan && !this.frameRequest)
+            this.frameRequest = requestAnimationFrame(time => this.draw(time))
     }
 
-    draw()
+    draw(time)
     {
         this.frameRequest = 0
         if (this.context.isContextLost()) return
 
         const now = performance.now()
+        const delta = Math.min((time - (this.cameraFrameTime ?? time - 1000 / 60)) / 1000, 1 / 30)
+        this.cameraFrameTime = time
+        const cameraMoved = this.camera.update(delta)
+        if (cameraMoved)
+        {
+            this.uniformsDirty = true
+            this.motionUntil = now + settleTime
+        }
         const moving = now < this.motionUntil
         const reduced = moving && this.motionQuality
-        const bufferChanged = this.renderer.setMotionResolution(reduced)
-        if (this.uniformsDirty || bufferChanged)
-        {
-            this.camera.update()
-            this.world.update()
-            this.gui.updateBuffer(this.context, reduced)
-            this.uniformsDirty = false
-        }
-
-        this.renderer.update()
+        this.renderViewport(reduced)
         this.recordFrame(performance.now())
 
-        if (this.measureFPS)
-            this.frameRequest = requestAnimationFrame(() => this.draw())
+        if ((this.measureFPS || cameraMoved) && !this.frameRequest)
+            this.frameRequest = requestAnimationFrame(next => this.draw(next))
 
         clearTimeout(this.idleTimer)
         if (moving || !this.measureFPS)
@@ -240,6 +274,27 @@ export default class Experience
                 if (!this.measureFPS) this.resetFPS()
             }, moving ? Math.max(0, this.motionUntil - performance.now()) : settleTime)
         }
+    }
+
+    renderViewport(reduced)
+    {
+        const bufferChanged = this.renderer.setMotionResolution(reduced)
+        if (this.uniformsDirty || bufferChanged)
+        {
+            this.world.update()
+            this.rayInspection.update()
+            this.gui.updateViewport()
+            this.gui.updateBuffer(this.context, reduced)
+            this.uniformsDirty = false
+        }
+        this.renderer.update()
+    }
+
+    renderForCapture()
+    {
+        this.sizes.updateSize()
+        this.renderViewport(false)
+        if (performance.now() < this.motionUntil) this.invalidate()
     }
 
     recordFrame(time)
@@ -267,5 +322,20 @@ export default class Experience
     {
         this.lastFrame = undefined
         this.gui.updateFPS(this.measureFPS ? 'Sampling…' : 'Idle')
+    }
+
+    destroy()
+    {
+        if (this.destroyed) return
+        this.destroyed = true
+        this.abort.abort()
+        cancelAnimationFrame(this.frameRequest)
+        clearTimeout(this.idleTimer)
+        this.sizes.destroy()
+        this.rayInspection.destroy()
+        this.camera.destroy()
+        this.world.viewer.destroy()
+        this.computes.dispose(this.computes.current)
+        this.renderer.instance.dispose()
     }
 }

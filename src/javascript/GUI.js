@@ -1,252 +1,334 @@
 import Configs from './Configs'
+import { MAX_ENCODABLE_DISTANCES } from './Computes/Programs/ComputePackedDistanceTexture'
+import OrientationCube from './Utils/OrientationCube'
+import TraversalLegend from './Utils/TraversalLegend'
+import WorkstationControls from './Utils/WorkstationControls'
 
 const diagnostics = {
-    'Projection': { 'Maximum intensity': 0 },
+    'Counters': {
+        'Texture fetches': 907, 'Cells traversed': 901, 'Traces traversed': 902, 'Blocks traversed': 905,
+        'MIP updates': 903, 'Maxima': 904, 'Volume fetches': 908, 'Distance fetches': 909,
+    },
+    'Winning sample': {
+        'Depth': 453, 'Position': 454, 'Intensity': 455, 'Normal': 456, 'Gradient': 457,
+        'Steepness': 458, 'Curvatures': 459, 'Terminated': 451, 'Update': 452,
+    },
     'Ray': {
         'Discarded': 101, 'Direction': 102, 'Direction signs': 103, 'Step distance': 104,
         'Entry distance': 105, 'Exit distance': 106, 'Span': 107, 'Entry position': 108,
         'Exit position': 109, 'Dominant axis': 110, 'Quadrant': 111, 'Group': 112,
         'Reversed': 113, 'Phase': 114,
     },
-    'Block': {
+    'Blocks': {
         'Step radius': 401, 'Empty': 402, 'Terminated': 403, 'Coordinates': 404,
         'Entry step': 405, 'Exit step': 406, 'Entry distance': 407, 'Exit distance': 408, 'Span': 409,
     },
-    'Cell': {
+    'Cells': {
         'Terminated': 202, 'Coordinates': 204, 'Exit step': 205, 'Entry distance': 206,
         'Exit distance': 207, 'Span': 208, 'Far distances': 209,
     },
-    'Trace': {
+    'Traces': {
         'Terminated': 302, 'Distance': 303, 'Position': 304, 'Value': 305,
     },
-    'Winning sample': {
-        'Terminated': 451, 'Update': 452, 'MIP depth': 453, 'Position': 454, 'Intensity': 455,
-        'Normal': 456, 'Gradient': 457, 'Steepness': 458, 'Curvatures': 459,
-    },
     'Cubic': { 'Maximize': 801, 'Coefficients': 802, 'Bernstein coefficients': 803, 'Argmax': 804, 'Maximum value': 805 },
-    'Counters': {
-        'Cells': 901, 'Traces': 902, 'MIP updates': 903, 'Maxima': 904,
-        'Blocks': 905, 'Texture fetches': 907, 'Volume fetches': 908, 'Distance fetches': 909,
-    },
 }
 
-const fields = ['projection', 'display', 'debug']
 const dimensions = vector => vector.toArray().join(' × ')
+const millimeters = vector => vector.toArray().map(value => (1000 * value).toPrecision(4)).join(' × ') + ' mm'
+const windowStep = 0.005
 
 export default class GUI
 {
-    constructor(viewer)
+    constructor(experience)
     {
-        this.viewer = viewer
-        const nodes = [...document.querySelectorAll('[id]')]
-        this.elements = Object.fromEntries(nodes.map(node => [node.id, node]))
-        this.fields = fields.map(name => this.elements[`${name}-fields`])
-        this.scanFields = this.elements['scan-fields']
-        this.viewButtons = [...document.querySelectorAll('[data-view]')]
-        this.attachTabs()
-        this.attachSettings()
+        this.experience = experience
+        this.viewer = experience.world.viewer
+        this.elements = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), node => [node.id, node]))
+        const signal = experience.abort.signal
+        this.listeners = { signal }
+        this.qualityButtons = Array.from(document.querySelectorAll('[data-quality]'))
+        this.spaceButtons = Array.from(document.querySelectorAll('[data-space]'))
+        this.cameraButtons = Array.from(document.querySelectorAll('[data-camera]'))
+        this.legend = new TraversalLegend(this.elements, this.viewer, signal, () => experience.invalidate())
+        this.orientation = new OrientationCube(this.elements['orientation-cube'], (normal, up, pointer) => {
+            experience.camera.align(normal, up)
+            if (pointer) experience.canvas.focus({ preventScroll: true })
+        }, signal)
+        this.workstation = new WorkstationControls(experience, this.elements, this.legend)
+        this.attachScans()
+        this.attachRendering()
+        this.attachDisplay()
+        this.attachOverlays()
         this.attachDiagnostics()
-        this.attachScanActions()
-        this.scanFields.disabled = false
-        this.elements['open-scan'].disabled = false
+        this.syncAcceleration()
+        this.syncNavigation()
     }
 
-    attachTabs()
+    listen(element, event, listener)
     {
-        const tablist = document.querySelector('[role="tablist"]')
-        const tabs = [...tablist.querySelectorAll('[role="tab"]')]
-        const activate = tab => {
-            for (const item of tabs)
+        const node = typeof element === 'string' ? this.elements[element] : element
+        node.addEventListener(event, listener, this.listeners)
+    }
+
+    attachScans()
+    {
+        const { elements, experience } = this
+        const file = elements['scan-file']
+        this.listen('open-scan', 'click', () => file.click())
+        this.listen(file, 'change', () => {
+            if (file.files[0]) experience.loadLocal(file.files[0])
+            file.value = ''
+        })
+        for (const button of this.qualityButtons)
+            this.listen(button, 'click', () => experience.loadDemo(button.dataset.quality))
+        this.listen('return-to-cta', 'click', () => experience.loadDemo('preview'))
+        this.listen('retry-load', 'click', () => experience.loadDemo('preview'))
+        this.listen('dismiss-load', 'click', () => {
+            elements['load-status'].hidden = true
+            this.setState('Scan ready', 'ready')
+            experience.canvas.focus({ preventScroll: true })
+        })
+    }
+
+    bindChoice(id, key)
+    {
+        this.listen(id, 'change', event => this.experience.configs.set(key, event.target.value))
+    }
+
+    bindCheck(id, key, inverted = false)
+    {
+        const input = this.elements[id]
+        input.checked = this.experience.configs[key] !== inverted
+        this.listen(input, 'change', () => this.experience.configs.set(key, input.checked !== inverted))
+    }
+
+    attachRendering()
+    {
+        const { elements, experience } = this
+        this.bindChoice('traversal', 'marchingMethod')
+        this.listen('skipping-enabled', 'change', event => experience.setSkipping(event.target.checked))
+        for (const size of Configs.BlockSizes)
+            elements['block-size'].add(new Option(`${size} × ${size} × ${size} cells`, size))
+        for (const encoding of Configs.DistanceVariations)
+        {
+            const { x, y, z } = MAX_ENCODABLE_DISTANCES[encoding]
+            elements['distance-encoding'].add(new Option(`${x} × ${y} × ${z} blocks`, encoding))
+        }
+        const { blockSize, shadowMapMethod, distanceVariation, errorTolerance } = experience.configs
+        elements['block-size'].value = blockSize
+        elements['shadow-map-method'].value = shadowMapMethod
+        elements['distance-encoding'].value = distanceVariation
+        elements['shadow-tolerance'].value = errorTolerance * 100
+        for (const id of ['block-size', 'shadow-map-method', 'distance-encoding'])
+            this.listen(id, 'change', () => this.syncAcceleration())
+        this.listen('shadow-tolerance', 'input', () => this.syncAcceleration())
+        this.listen('time-map', 'click', () => experience.timeAcceleration(this.draftMap))
+        this.listen('reset-view', 'click', () => experience.world.startCameraFromViewer())
+        for (const button of this.spaceButtons)
+            this.listen(button, 'click', () => experience.configs.set('coordinateSpace', button.dataset.space))
+        for (const button of this.cameraButtons)
+            this.listen(button, 'click', () => {
+                experience.camera.setMode(button.dataset.camera)
+                this.syncNavigation()
+                if (button.dataset.camera === 'fly') experience.canvas.focus({ preventScroll: true })
+            })
+    }
+
+    attachDisplay()
+    {
+        const { elements, experience } = this
+        for (const name of Configs.Colormaps) elements.palette.add(new Option(name[0].toUpperCase() + name.slice(1), name))
+        elements.palette.value = experience.configs.colormap
+        this.bindChoice('palette', 'colormap')
+        const shading = this.viewer.material.uniforms.u_shading.value
+        const setWindow = (floor, ceiling) => {
+            const lowMax = (ceiling - windowStep).toFixed(3)
+            const highMin = (floor + windowStep).toFixed(3)
+            elements['window-low'].max = elements['window-low-value'].max = lowMax
+            elements['window-high'].min = elements['window-high-value'].min = highMin
+            elements['window-low'].value = elements['window-low-value'].value = floor.toFixed(3)
+            elements['window-high'].value = elements['window-high-value'].value = ceiling.toFixed(3)
+            shading.window_low = floor
+            shading.window_high = ceiling
+            experience.invalidate()
+        }
+        for (const side of ['low', 'high'])
+        {
+            for (const [id, event] of [['window-' + side, 'input'], ['window-' + side + '-value', 'change']])
             {
-                const active = item === tab
-                item.tabIndex = active ? 0 : -1
-                item.setAttribute('aria-selected', active)
-                this.elements[item.getAttribute('aria-controls')].hidden = !active
+                this.listen(id, event, () => {
+                    const input = elements[id]
+                    const number = input.valueAsNumber
+                    if (!Number.isFinite(number)) return setWindow(shading.window_low, shading.window_high)
+                    const value = Math.max(Number(input.min), Math.min(Number(input.max), Math.round(number / windowStep) * windowStep))
+                    if (side === 'low') setWindow(value, shading.window_high)
+                    else setWindow(shading.window_low, value)
+                })
             }
         }
-
-        for (const tab of tabs) tab.addEventListener('click', () => activate(tab))
-        tablist.addEventListener('keydown', event => {
-            const index = tabs.indexOf(event.target)
-            if (index < 0) return
-            const next = {
-                ArrowLeft: (index + tabs.length - 1) % tabs.length,
-                ArrowRight: (index + 1) % tabs.length,
-                Home: 0,
-                End: tabs.length - 1,
-            }[event.key]
-            if (next === undefined) return
-            event.preventDefault()
-            activate(tabs[next])
-            tabs[next].focus()
+        this.listen('reset-window', 'click', () => setWindow(0, 1))
+        this.listen('motion-quality', 'change', event => {
+            experience.motionQuality = event.target.checked
+            experience.invalidate()
         })
+        this.listen('fps-toggle', 'click', () => {
+            setMeasureFPS(!experience.measureFPS)
+        })
+        this.listen('render-details', 'toggle', event => {
+            if (!event.target.open && experience.measureFPS) setMeasureFPS(false)
+        })
+        const setMeasureFPS = enabled => {
+            experience.measureFPS = enabled
+            elements['fps-toggle'].setAttribute('aria-pressed', String(enabled))
+            experience.resetFPS()
+            experience.invalidate()
+        }
     }
 
-    attachSettings()
+    attachOverlays()
     {
-        const viewer = this.viewer
-        const configs = viewer.configs
-        const material = viewer.world.viewer.material
-        const elements = this.elements
-        const palette = elements.palette
-        for (const name of Configs.Colormaps) palette.add(new Option(name[0].toUpperCase() + name.slice(1), name))
-        palette.value = configs.colormap
-        palette.addEventListener('change', () => configs.set('colormap', palette.value))
-        elements.traversal.value = configs.marchingMethod
-        elements.traversal.addEventListener('change', () => configs.set('marchingMethod', elements.traversal.value))
-        elements.skipping.value = configs.skippingMethod
-        elements.skipping.addEventListener('change', () => configs.set('skippingMethod', elements.skipping.value))
-        const skippingEnabled = elements['skipping-enabled']
-        skippingEnabled.addEventListener('change', () => viewer.setSkipping(skippingEnabled.checked))
-
-        const blockSize = elements['block-size']
-        const shadowMapMethod = elements['shadow-map-method']
-        for (const size of Configs.BlockSizes) blockSize.add(new Option(String(size), size))
-        blockSize.addEventListener('change', () => this.syncAcceleration())
-        shadowMapMethod.addEventListener('change', () => this.syncAcceleration())
-        elements['apply-map'].addEventListener('click', () => {
-            viewer.applyAccelerationSettings(Number(blockSize.value), shadowMapMethod.value)
-        })
-        this.syncAcceleration(true)
-
-        const low = elements['window-low']
-        const high = elements['window-high']
-        const updateWindow = () => {
-            // Keep the range inputs one step apart so the shader always has a positive interval.
-            low.max = (Number(high.value) - 0.005).toFixed(3)
-            high.min = (Number(low.value) + 0.005).toFixed(3)
-            const shading = material.uniforms.u_shading.value
-            shading.window_low = Number(low.value)
-            shading.window_high = Number(high.value)
-            elements['window-low-value'].value = shading.window_low.toFixed(3)
-            elements['window-high-value'].value = shading.window_high.toFixed(3)
-            viewer.invalidate()
-        }
-        low.addEventListener('input', updateWindow)
-        high.addEventListener('input', updateWindow)
-        elements['reset-window'].addEventListener('click', () => {
-            low.value = '0'
-            high.value = '1'
-            updateWindow()
-        })
-
-        elements['motion-quality'].addEventListener('change', event => {
-            viewer.motionQuality = event.target.checked
-            viewer.invalidate()
-        })
-        elements['reset-view'].addEventListener('click', () => viewer.world.startCameraFromViewer())
-        elements['fps-toggle'].addEventListener('click', () => {
-            viewer.measureFPS = !viewer.measureFPS
-            elements['fps-toggle'].setAttribute('aria-pressed', viewer.measureFPS)
-            viewer.resetFPS()
-            viewer.invalidate()
-        })
-
+        this.bindCheck('hide-projection', 'projectionVisible', true)
+        this.bindCheck('volume-box', 'volumeBoxVisible')
+        this.bindCheck('show-orientation', 'orientationVisible')
+        this.bindCheck('candidate-blocks', 'candidateBlocksVisible')
+        this.bindCheck('show-ray', 'rayInspectionVisible')
     }
 
     attachDiagnostics()
     {
-        const viewer = this.viewer
-        const configs = viewer.configs
-        const material = viewer.world.viewer.material
-        const elements = this.elements
-        const debug = material.uniforms.u_debug.value
-        const debugSelect = elements['debug-view']
-        const enabled = elements['diagnostics-enabled']
-        const controls = elements['diagnostic-controls']
-        const advanced = elements['advanced-diagnostics']
-        for (const [label, options] of Object.entries(diagnostics))
-        {
-            const group = document.createElement('optgroup')
-            group.label = label
-            for (const [name, value] of Object.entries(options)) group.append(new Option(name, value))
-            debugSelect.append(group)
+        const debug = this.viewer.material.uniforms.u_debug.value
+        const { 'display-view': view, 'debug-enabled': enabled, 'debug-options': options,
+            'debug-categories': categories, 'debug-variables': variables } = this.elements
+        const groups = []
+        const buttons = []
+        let lastDiagnostic = 907
+        const selectCategory = selected => {
+            for (const { category, panel } of groups)
+            {
+                category.setAttribute('aria-pressed', String(category === selected))
+                panel.hidden = category !== selected
+            }
         }
         const setView = value => {
-            debugSelect.value = value
+            if (value) lastDiagnostic = value
+            enabled.checked = value !== 0
+            options.hidden = !enabled.checked
             debug.option = value
-            for (const button of this.viewButtons)
-                button.setAttribute('aria-pressed', Number(button.dataset.view) === value)
-            viewer.invalidate()
+            const preset = [...view.options].find(option => option.value === String(value))
+            view.querySelector('[value="debug"]').hidden = Boolean(preset)
+            view.value = preset?.value ?? 'debug'
+            for (const { button, id } of buttons) button.setAttribute('aria-pressed', String(id === value))
+            const group = groups.find(({ ids }) => ids.includes(value))
+            if (group) selectCategory(group.category)
+            this.experience.configs.set('debugEnabled', value !== 0)
         }
-        debugSelect.addEventListener('change', () => setView(Number(debugSelect.value)))
-        for (const button of this.viewButtons)
-            button.addEventListener('click', () => setView(Number(button.dataset.view)))
-
-        const options = elements['debug-options']
-        const toggles = Object.entries({
-            BERNSTEIN_ENABLED: 'Bernstein bounds',
-            VARIATION_ENABLED: 'Distance variation',
-        }).map(([define, name]) => {
-            const input = document.createElement('input')
-            input.type = 'checkbox'
-            input.checked = Boolean(material.defines[define])
-            input.addEventListener('change', updateAdvanced)
-            const label = document.createElement('label')
-            label.className = 'check-row'
-            label.append(input, name)
-            options.append(label)
-            return { define, input }
-        })
-
-        function updateAdvanced()
+        for (const [index, [name, entries]] of Object.entries(diagnostics).entries())
         {
-            for (const { define, input } of toggles)
-                material.defines[define] = Number(enabled.checked && input.checked)
-            material.needsUpdate = true
-            viewer.invalidate()
-        }
-
-        enabled.checked = configs.debugEnabled
-        enabled.addEventListener('change', () => {
-            const active = enabled.checked
-            controls.hidden = controls.disabled = !active
-            elements['debug-shortcuts'].hidden = !active
-            if (!active)
+            const category = document.createElement('button')
+            const panel = document.createElement('div')
+            category.type = 'button'
+            category.textContent = name
+            category.id = `debug-category-${index}`
+            panel.id = `debug-variables-${index}`
+            panel.className = 'debug-variables'
+            panel.setAttribute('role', 'group')
+            panel.setAttribute('aria-labelledby', category.id)
+            category.setAttribute('aria-controls', panel.id)
+            categories.append(category)
+            variables.append(panel)
+            groups.push({ category, panel, ids: Object.values(entries) })
+            this.listen(category, 'click', () => selectCategory(category))
+            for (const [label, id] of Object.entries(entries))
             {
-                advanced.open = false
-                setView(0)
+                const button = document.createElement('button')
+                button.type = 'button'
+                button.textContent = label
+                button.dataset.view = id
+                button.setAttribute('aria-pressed', 'false')
+                panel.append(button)
+                buttons.push({ button, id })
+                this.listen(button, 'click', () => setView(id))
             }
-            configs.set('debugEnabled', active)
-            updateAdvanced()
-        })
-    }
-
-    attachScanActions()
-    {
-        const elements = this.elements
-        const file = elements['scan-file']
-        for (const id of ['open-scan', 'open-local-scan'])
-            elements[id].addEventListener('click', () => file.click())
-        file.addEventListener('change', () => {
-            if (file.files[0]) this.viewer.loadLocal(file.files[0])
-            file.value = ''
-        })
-        const detail = elements['scan-detail']
-        detail.addEventListener('change', () => this.viewer.loadDemo(detail.value))
-        elements['load-demo'].addEventListener('click', () => this.viewer.loadDemo(detail.value))
-        elements['retry-load'].addEventListener('click', () => this.viewer.loadDemo(detail.value))
-        elements['dismiss-load'].addEventListener('click', () => {
-            elements['load-status'].hidden = true
-            this.setState('Scan ready', 'ready')
-        })
-    }
-
-    syncAcceleration(resetDraft = false)
-    {
-        const { configs, loading } = this.viewer
-        const elements = this.elements
-        const size = elements['block-size']
-        const method = elements['shadow-map-method']
-        if (resetDraft)
-        {
-            size.value = configs.blockSize
-            method.value = configs.shadowMapMethod
         }
+        selectCategory(groups[0].category)
+        this.listen(enabled, 'change', () => setView(enabled.checked ? lastDiagnostic : 0))
+        this.listen(view, 'change', () => setView(Number(view.value)))
+    }
+
+    get draftMap()
+    {
+        const elements = this.elements
+        return {
+            blockSize: Number(elements['block-size'].value),
+            shadowMapMethod: elements['shadow-map-method'].value,
+            distanceVariation: elements['distance-encoding'].value,
+            errorTolerance: elements['shadow-tolerance'].valueAsNumber / 100,
+        }
+    }
+
+    syncAcceleration()
+    {
+        const { elements, experience } = this
+        const { configs, loading, scan } = experience
         elements['acceleration-fields'].disabled = Boolean(loading)
         elements['skipping-enabled'].checked = configs.skippingEnabled
-        elements.skipping.disabled = Boolean(loading) || !configs.skippingEnabled
-        elements['apply-map'].disabled = Number(size.value) === configs.blockSize && method.value === configs.shadowMapMethod
+        const valid = elements['shadow-tolerance'].validity.valid
+        elements['time-map'].disabled = !scan || !valid
+        const pending = Object.entries(this.draftMap).some(([key, value]) => configs[key] !== value)
+        const status = pending ? 'Rebuild to apply changes.' :
+            this.viewer.projectionClipped && configs.skippingEnabled ? 'Block skipping is paused while the view clips the scan.' : ''
+        elements['map-state'].textContent = scan && !loading ? status : ''
+    }
+
+    setMapTiming(milliseconds)
+    {
+        this.elements['map-timing'].textContent = milliseconds == null ? '' : `${milliseconds.toFixed(1)} ms preprocessing`
+    }
+
+    syncViewer()
+    {
+        const { elements, experience } = this
+        const { coordinateSpace, marchingMethod } = experience.configs
+        for (const button of this.spaceButtons)
+            button.setAttribute('aria-pressed', String(button.dataset.space === coordinateSpace))
+        elements['volume-space'].textContent = coordinateSpace === 'grid' ? 'Grid (unit voxel spacing)' : 'World (physical voxel spacing)'
+        elements.traversal.value = marchingMethod
+        this.syncCandidateStatus()
+        elements['orientation-status'].hidden = Boolean(experience.computes.volumeMap?.patientOrientation)
+        elements['orientation-status'].textContent = 'Patient orientation is unavailable for this scan.'
+        elements['show-orientation'].disabled = !experience.computes.volumeMap?.patientOrientation
+        this.syncAcceleration()
+    }
+
+    syncCandidateStatus()
+    {
+        const { viewer } = this
+        this.elements['candidate-status'].textContent = viewer.projectionClipped ? 'Unavailable during clipped projection.' :
+            viewer.hasCandidateMap ? '' : 'Unavailable until a map has been built.'
+    }
+
+    syncNavigation()
+    {
+        const { mode } = this.experience.camera
+        for (const button of this.cameraButtons)
+            button.setAttribute('aria-pressed', String(button.dataset.camera === mode))
+        this.elements['navigation-help'].textContent = mode === 'fly'
+            ? 'Drag to look · WASD to move · R/F to rise or descend · Q/E to roll'
+            : 'Drag to orbit · Scroll or pinch to zoom · Right-drag to pan'
+    }
+
+    updateViewport()
+    {
+        const { experience, viewer } = this
+        if (this.projectionClipped !== viewer.projectionClipped)
+        {
+            this.projectionClipped = viewer.projectionClipped
+            this.syncCandidateStatus()
+            this.syncAcceleration()
+        }
+        this.orientation.update(experience.camera.instance, experience.computes.volumeMap,
+            experience.configs.orientationVisible, document.documentElement.dataset.theme)
+        this.legend.sync()
     }
 
     setState(message, state)
@@ -255,21 +337,31 @@ export default class GUI
         this.elements['status-dot'].dataset.state = state
     }
 
+    syncScanActions(loading)
+    {
+        const { experience, elements } = this
+        elements['open-scan'].disabled = loading
+        elements['return-to-cta'].disabled = loading || experience.scan?.id === 'preview'
+        for (const button of this.qualityButtons)
+        {
+            button.disabled = loading
+            button.setAttribute('aria-pressed', String(experience.scan?.id === button.dataset.quality))
+        }
+    }
+
     showLoading(title, message, acceleration = false)
     {
-        const elements = this.elements
+        const { elements, experience } = this
+        this.syncScanActions(true)
         this.syncAcceleration()
-        elements['open-scan'].disabled = true
-        this.scanFields.disabled = true
         elements['load-status'].hidden = false
-        elements['load-status'].classList.toggle('replacement', Boolean(this.viewer.scan))
+        elements['load-status'].classList.toggle('replacement', Boolean(experience.scan))
         elements['load-title'].textContent = title
         elements['load-message'].textContent = message
         elements['retry-load'].hidden = true
         elements['dismiss-load'].hidden = true
-        const bar = elements['load-progress']
-        bar.hidden = false
-        bar.removeAttribute('value')
+        elements['load-progress'].hidden = false
+        elements['load-progress'].removeAttribute('value')
         this.setState(acceleration ? 'Rebuilding acceleration map' : 'Loading scan', 'loading')
     }
 
@@ -280,10 +372,10 @@ export default class GUI
 
     finishLoading(error, acceleration = false)
     {
-        const elements = this.elements
-        const hasScan = Boolean(this.viewer.scan)
-        this.scanFields.disabled = false
-        elements['open-scan'].disabled = false
+        const { elements, experience } = this
+        const hasScan = Boolean(experience.scan)
+        this.syncScanActions(false)
+        this.syncAcceleration()
         elements['load-progress'].hidden = true
         if (error)
         {
@@ -291,8 +383,7 @@ export default class GUI
             elements['load-message'].textContent = error.message
             elements['retry-load'].hidden = hasScan
             elements['dismiss-load'].hidden = !hasScan
-            const state = acceleration ? 'Map rebuild failed' : hasScan ? 'Replacement failed' : 'Scan unavailable'
-            this.setState(state, 'error')
+            this.setState(acceleration ? 'Map rebuild failed' : hasScan ? 'Replacement failed' : 'Scan unavailable', 'error')
         }
         else
         {
@@ -303,23 +394,32 @@ export default class GUI
 
     showScan(scan, map)
     {
-        const elements = this.elements
-        elements['scan-type'].textContent = scan.local ? 'Local volume' : 'CT angiography'
+        const { elements } = this
         elements['scan-title'].textContent = scan.title
-        elements['scan-description'].textContent = scan.local ? 'Single-volume NIfTI' : `Bundled CTA · ${scan.label}`
-        if (scan.id) elements['scan-detail'].value = scan.id
-
-        elements['source-grid'].textContent = map.sourceDimensions.join(' × ')
-        elements['render-grid'].textContent = dimensions(map.dimensions)
-        elements['voxel-spacing'].textContent = map.spacing.toArray().map(value => (1000 * value).toPrecision(3)).join(' × ') + ' mm'
-        for (const field of this.fields) field.disabled = false
-        elements['viewport-tools'].hidden = false
-        elements['fps-toggle'].disabled = false
+        elements['scan-description'].textContent = scan.local ? 'Local NIfTI' : 'Bundled CTA · ' + scan.label
+        const readouts = {
+            'source-grid': map.sourceDimensions.join(' × '),
+            'render-grid': dimensions(map.dimensions),
+            'voxel-spacing': millimeters(map.spacing),
+        }
+        for (const [id, value] of Object.entries(readouts)) elements[id].textContent = value
+        elements['volume-name'].textContent = scan.title
+        elements['volume-source-grid'].textContent = readouts['source-grid']
+        elements['volume-render-grid'].textContent = readouts['render-grid']
+        elements['volume-spacing'].textContent = readouts['voxel-spacing']
+        elements['volume-size'].textContent = millimeters(map.size)
+        this.setMapTiming()
+        for (const id of ['window-fields', 'settings-fields', 'reset-view', 'capture-view', 'fullscreen-toggle', 'fps-toggle', 'open-volume-parameters'])
+            elements[id].disabled = false
+        for (const button of [...this.spaceButtons, ...this.cameraButtons]) button.disabled = false
+        this.syncViewer()
     }
 
     updateBuffer(context, reduced)
     {
-        this.elements['draw-buffer'].textContent = `${context.drawingBufferWidth} × ${context.drawingBufferHeight}${reduced ? ' · Motion' : ''}`
+        const size = context.drawingBufferWidth + ' × ' + context.drawingBufferHeight
+        this.elements['volume-buffer'].textContent = size
+        this.elements['draw-buffer'].textContent = size + (reduced ? ' · Motion' : '')
     }
 
     updateFPS(text)

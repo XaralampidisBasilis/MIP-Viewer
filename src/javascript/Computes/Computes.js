@@ -61,10 +61,14 @@ export default class Computes
 
     async rebuildAcceleration(settings, progress)
     {
+        const start = performance.now()
         const tensor = this.volumeMap.tensorFromTexture()
+        const tensorMilliseconds = performance.now() - start
         try
         {
-            return await this.buildAcceleration(tensor, settings, progress)
+            const map = await this.buildAcceleration(tensor, settings, progress)
+            map.buildMilliseconds += tensorMilliseconds
+            return map
         }
         finally
         {
@@ -74,7 +78,7 @@ export default class Computes
 
     dispose(maps)
     {
-        maps?.volumeMap.dispose()
+        maps?.volumeMap?.dispose()
         maps?.distanceMap?.dispose()
     }
 }

@@ -30,3 +30,7 @@ if (cell.terminated)
 
 #endif
 
+#ifdef RAY_CAPTURE
+captureCell(cell.entry_distance, cell.exit_distance);
+#endif
+

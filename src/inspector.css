@@ -1,0 +1,123 @@
+.inspector {
+    grid-area: inspector;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    margin: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: var(--bevel);
+}
+.inspector :where(fieldset) { min-width: 0; margin: 0; padding: 0; border: 0; }
+.threshold-controls {
+    display: grid;
+    gap: 5px;
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+}
+.threshold-controls:disabled, .inspector-panels:disabled > section { opacity: 0.65; }
+.setting-title, .window-actions, .profile-labels { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.setting-title label { font-size: 13px; font-weight: 700; }
+.setting-title input, .select-setting :is(select, input) {
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--border);
+    background: var(--field);
+    color: var(--text);
+}
+.setting-title input { width: 8ch; font: 14px var(--mono); text-align: right; appearance: textfield; }
+.setting-title input::-webkit-inner-spin-button, .setting-title input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.setting-title input:hover, .setting-title input:focus { border-color: var(--accent); }
+.inspector input[type="range"] { display: block; width: calc(100% - 2px); margin: 0 1px; accent-color: var(--accent); }
+.window-actions, .field-note, .profile-labels { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.field-note { margin: 0; }
+#candidate-status, #orientation-status { color: var(--accent); }
+.inspector-panels { flex: 1; min-height: 0; overflow: auto; }
+.control-panel { display: grid; gap: 10px; padding: 12px 11px; }
+.control-panel h2, .control-panel h3 { margin: 0; font-size: 15px; }
+.control-panel h3 { font-size: 13px; }
+.control-group { display: grid; gap: 8px; }
+.control-group > button { justify-self: start; }
+.select-setting { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.select-setting :is(select, input) { width: 100%; padding: 5px 7px; font-size: 13px; }
+.check-setting { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12px; }
+.check-setting:has(:disabled) { opacity: 0.65; }
+.check-setting input { margin: 0; accent-color: var(--accent); }
+.button-row { display: flex; gap: 6px; flex-wrap: wrap; }
+#map-timing:empty, #map-state:empty, #candidate-status:empty { display: none; }
+#map-timing { display: block; font: 12px var(--mono); color: var(--accent); }
+#ray-inspection, #profile-panel { display: grid; gap: 7px; }
+#ray-inspection { padding-top: 8px; border-top: 1px solid var(--border); }
+#ray-inspection-status:empty { display: none; }
+.debug-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr); align-items: start; gap: 8px; }
+.debug-categories { display: grid; gap: 3px; min-width: 0; padding-right: 7px; border-right: 1px solid var(--border); }
+.debug-variable-panels { min-width: 0; padding: 5px; border: 1px solid var(--border); background: var(--field); }
+.debug-variables { display: grid; gap: 3px; }
+.inspector .debug-views button { min-width: 0; min-height: 28px; padding: 5px 6px; border-color: transparent; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.inspector .debug-categories button { color: var(--muted); }
+.inspector .debug-views button:hover:not(:disabled), .inspector .debug-views button[aria-pressed="true"] { background: var(--selection); color: var(--text); }
+.ray-results {
+    grid-area: results;
+    min-width: 0;
+    min-height: 0;
+    margin: 7px 7px 7px 0;
+    overflow: auto;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: var(--bevel);
+}
+.ray-results-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--border);
+    background: var(--toolstrip);
+}
+.ray-results-header h2 { margin: 0; font-size: 15px; }
+.ray-results-header button { flex: none; }
+.ray-results-body { display: grid; align-content: start; gap: 11px; padding: 11px; }
+#profile-panel h3 { margin: 0; font-size: 13px; }
+#ray-profile { display: block; width: 100%; max-width: 480px; height: auto; background: #211d20; }
+.profile-labels { gap: 2px; }
+.ray-profile-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.ray-profile-metrics > div { padding: 5px 7px; border: 1px solid var(--border); background: var(--field); }
+.ray-profile-metrics dt { color: var(--muted); font-size: 12px; }
+.ray-profile-metrics dd { margin: 4px 0 0; font: 12px var(--mono); }
+.ray-summary { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ray-summary caption { padding: 0 0 6px; text-align: start; font-size: 13px; font-weight: 700; }
+.ray-summary tbody { border-block: 1px solid var(--border); }
+.ray-summary tr:nth-child(odd) { background: var(--field); }
+.ray-summary :is(th, td) { padding: 5px 7px; }
+.ray-summary th { color: var(--muted); font-weight: 400; text-align: start; }
+.ray-summary td { text-align: end; font: 12px var(--mono); }
+:is(.ray-summary th, .ray-profile-metrics dt) i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+.ray-winner-dot { border-radius: 50%; background: #d3668a; }
+.ray-shadow-swatch { border: 1px solid #2781a5; }
+.ray-candidate-swatch { border: 1px solid #b97d26; }
+.webgl.ray-selecting { cursor: crosshair; }
+
+@media (min-width: 960px) {
+    .ray-results.is-collapsed { align-self: start; }
+    .ray-results.is-collapsed .ray-results-header { justify-content: center; padding-inline: 2px; border-bottom: 0; }
+    .ray-results.is-collapsed h2 { display: none; }
+}
+@media (721px <= width < 960px) {
+    .ray-results { max-height: 40dvh; margin-top: 0; }
+}
+@media (max-width: 720px) {
+    .inspector-panels { overflow: visible; }
+    .ray-results { margin: 0 7px 7px; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+    .setting-title input { min-height: 36px; font-size: 16px; }
+    .inspector input[type="range"] { min-height: 35px; }
+}
+@media (pointer: coarse) {
+    .check-setting, .inspector .debug-views button { min-height: 36px; }
+}

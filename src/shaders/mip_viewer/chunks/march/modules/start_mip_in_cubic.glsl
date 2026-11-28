@@ -14,3 +14,7 @@ if (mip.update)
     #endif
 
 }
+
+#ifdef RAY_CAPTURE
+capturePeak(ray.start_distance, cubic.values.w, mip.update);
+#endif

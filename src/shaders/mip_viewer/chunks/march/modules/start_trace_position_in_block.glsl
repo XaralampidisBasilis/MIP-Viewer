@@ -4,10 +4,3 @@ trace.distance = snapTraceDistanceFloor(block.entry_distance, trace.step_distanc
 
 // Compute position
 trace.position = distanceToPosition(trace.distance); 
-
-// update stats
-#if DEBUG_ENABLED == 1
-
-    stats.num_traces += 1;
-
-#endif

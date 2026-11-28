@@ -7,10 +7,3 @@ trace.position = distanceToPosition(trace.distance);
 
 // Compute termination condition
 trace.terminated = trace.distance > ray.end_distance; 
-
-// update stats
-#if DEBUG_ENABLED == 1
-
-    stats.num_traces += 1;
-
-#endif

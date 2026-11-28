@@ -11,6 +11,10 @@ trace.position = distanceToPosition(trace.distance);
 // Update value
 trace.value = sampleVolume(trace.position);
 
+#ifdef RAY_CAPTURE
+captureTrace(trace.distance, trace.value);
+#endif
+
 // Compute termination condition
 trace.terminated = trace.distance > ray.end_distance; 
 

@@ -4,6 +4,7 @@
 struct UniformsVolume 
 {
     ivec3 dimensions;    
+    ivec3 blocked_dimensions;
     vec3  spacing;           
     vec3  spacing_normalized;           
     vec3  inv_dimensions;   

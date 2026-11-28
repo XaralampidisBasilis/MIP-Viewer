@@ -24,6 +24,7 @@ export default class DistanceMap
         )
         this.texture = result.texture
         this.dimensions = result.dimensions
+        this.buildMilliseconds = result.buildMilliseconds
     }
 
     dispose()

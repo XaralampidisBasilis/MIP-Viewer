@@ -7,6 +7,7 @@ block.coords = advanceBlockCoords(block.coords, block.exit_step);
 // compute empty
 block.prev_empty = block.empty;
 block.empty = sampleShadow(block.coords);
+block.step_radius = 1;
 
 // compute entry from previous exit
 block.entry_distance = block.exit_distance;

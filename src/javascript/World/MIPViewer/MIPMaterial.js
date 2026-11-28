@@ -30,6 +30,7 @@ export default function()
             idx           : 0,
             map           : 0,
             reverse       : 0,
+            clip_near     : false,
         }),
 
         u_box: new THREE.Uniform
@@ -65,6 +66,7 @@ export default function()
         u_debug: new THREE.Uniform
         ({
             option    : 0,
+            counter_maximum: 0,
             max_groups: 0,
             max_blocks: 0,
             max_cells : 0,
@@ -81,7 +83,6 @@ export default function()
     {           
         DISTANCE_VARIATION: 0,
         MARCHING_METHOD   : 1,
-        SKIPPING_METHOD   : 2,
 
         BERNSTEIN_ENABLED : 0,
         SKIPPING_ENABLED  : 1,

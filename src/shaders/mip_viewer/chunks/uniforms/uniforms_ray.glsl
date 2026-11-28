@@ -12,6 +12,7 @@ struct UniformsRay
     uint  quadrant_index;
     uint  group_index;
     bool  reverse;
+    bool  clip_near;
 };
 
 uniform UniformsRay u_ray;

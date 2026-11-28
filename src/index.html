@@ -3,180 +3,292 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#111827">
-    <meta name="description" content="Explore a head-and-neck CT angiogram and inspect the GPU maximum intensity projection.">
-    <title>MIPViewer · Research workbench</title>
+    <meta name="theme-color" content="#294b69">
+    <meta name="description" content="Explore 3D NIfTI scans and inspect GPU maximum intensity projections.">
+    <title>MIPViewer | Head &amp; neck CTA</title>
     <link rel="stylesheet" href="./style.css">
 </head>
 <body>
     <header class="topbar">
-        <a class="brand" href="./">MIPViewer</a>
-        <span class="brand-caption">Research workbench</span>
-        <div class="topbar-actions">
-            <a class="source-link" href="https://github.com/XaralampidisBasilis/MIP-Viewer">GitHub <span aria-hidden="true">↗</span></a>
-            <button class="primary" type="button" id="open-scan" aria-describedby="local-scan-help" disabled>Open CT file</button>
-            <input id="scan-file" type="file" accept=".nii,.nii.gz,application/gzip" aria-label="Choose a local NIfTI volume" hidden>
+        <div class="brand">MIPViewer</div>
+        <div class="study">
+            <h1 id="scan-title">Head &amp; neck CTA</h1>
+            <p id="scan-description">Bundled preview</p>
         </div>
     </header>
 
     <main class="workspace">
-        <aside class="inspector" aria-label="Viewer settings">
-            <div class="scan-heading">
-                <p class="eyebrow" id="scan-type">CT angiography</p>
-                <h1 id="scan-title">Head &amp; neck</h1>
-                <p id="scan-description">Bundled CTA · Preview</p>
-            </div>
-
-            <div class="control-tabs" role="tablist" aria-label="Workbench controls">
-                <button type="button" id="projection-tab" role="tab" aria-controls="projection-panel" aria-selected="false" tabindex="-1">Projection</button>
-                <button type="button" id="display-tab" role="tab" aria-controls="display-panel" aria-selected="true">Display</button>
-                <button type="button" id="scan-tab" role="tab" aria-controls="scan-panel" aria-selected="false" tabindex="-1">Scan</button>
-                <button type="button" id="debug-tab" role="tab" aria-controls="debug-panel" aria-selected="false" tabindex="-1">Debug</button>
-            </div>
-
-            <div id="projection-panel" class="tab-panel" role="tabpanel" aria-labelledby="projection-tab" hidden>
-                <fieldset id="projection-fields" disabled>
-                    <div class="projection-options">
-                        <label for="traversal">Ray traversal
-                            <select id="traversal">
-                                <option value="cells">Cells</option>
-                                <option value="traces">Traces</option>
-                            </select>
-                        </label>
-                        <label for="skipping">Skipping strategy
-                            <select id="skipping">
-                                <option value="distance">Distance</option>
-                                <option value="shadow">Shadow flags</option>
-                            </select>
-                        </label>
+        <nav class="menu-bar" id="menu-bar" aria-label="Application commands">
+            <details name="app-menu">
+                <summary>File</summary>
+                <div class="menu-panel">
+                    <button type="button" id="open-scan" disabled>Open NIfTI…</button>
+                    <div class="menu-group" role="group" aria-label="Bundled head and neck CTA">
+                        <button type="button" data-quality="preview" aria-pressed="false" disabled>CTA preview</button>
+                        <button type="button" data-quality="detail" aria-pressed="false" disabled>CTA detail</button>
                     </div>
-                    <fieldset id="acceleration-fields" aria-label="Acceleration settings">
-                        <label class="check-row"><input id="skipping-enabled" type="checkbox" checked> Empty-space skipping</label>
-                        <div class="acceleration-options">
-                            <label for="shadow-map-method">Shadow-map method
-                                <select id="shadow-map-method">
-                                    <option value="faces">Face extrema</option>
-                                    <option value="paths">Discrete paths</option>
-                                </select>
-                            </label>
-                            <label for="block-size">Block size (voxels)
-                                <select id="block-size"></select>
-                            </label>
-                        </div>
-                        <button type="button" id="apply-map" disabled>Apply map settings</button>
-                    </fieldset>
-                </fieldset>
-                <details class="panel-note">
-                    <summary>How MIP works</summary>
-                    <p>Each pixel follows a ray through the scan. The shader finds the highest interpolated intensity along that ray and maps it to a color.</p>
-                </details>
-            </div>
-
-            <div id="display-panel" class="tab-panel" role="tabpanel" aria-labelledby="display-tab">
-                <fieldset id="display-fields" disabled>
-                    <fieldset class="intensity-window" aria-describedby="window-help">
-                        <legend>Intensity window</legend>
-                        <div class="window-bound">
-                            <div class="label-row">
-                                <label for="window-low">Intensity floor</label>
-                                <output id="window-low-value" for="window-low">0.000</output>
-                            </div>
-                            <input id="window-low" type="range" min="0" max="0.995" step="0.005" value="0">
-                        </div>
-                        <div class="window-bound">
-                            <div class="label-row">
-                                <label for="window-high">Intensity ceiling</label>
-                                <output id="window-high-value" for="window-high">1.000</output>
-                            </div>
-                            <input id="window-high" type="range" min="0.005" max="1" step="0.005" value="1">
-                        </div>
-                        <div class="label-row hint-row">
-                            <span id="window-help">Normalized intensity · 0–1</span>
-                            <button type="button" class="text-button" id="reset-window">Reset window</button>
-                        </div>
-                    </fieldset>
-                    <label for="palette">Colormap</label>
-                    <select id="palette"></select>
-                    <label for="motion-quality" class="check-row"><input id="motion-quality" type="checkbox" checked> Reduce resolution during motion</label>
-                </fieldset>
-                <p class="field-note">Windowing changes the colors after projection.</p>
-            </div>
-
-            <div id="scan-panel" class="tab-panel" role="tabpanel" aria-labelledby="scan-tab" hidden>
-                <fieldset id="scan-fields" disabled>
-                    <label for="scan-detail">Bundled CTA detail</label>
-                    <select id="scan-detail">
-                        <option value="preview">Preview · 10.8 MiB</option>
-                        <option value="detail">High detail · 83.8 MiB</option>
-                    </select>
-                    <button type="button" id="load-demo">Load bundled CTA</button>
-                    <div class="local-scan">
-                        <button type="button" class="primary" id="open-local-scan" aria-describedby="local-scan-help">Open CT file</button>
-                        <p class="field-note" id="local-scan-help">Choose a single 3D NIfTI volume (.nii or .nii.gz). The file stays in your browser.</p>
+                    <div class="menu-group">
+                        <button type="button" id="return-to-cta" disabled>Return to bundled CTA</button>
                     </div>
-                </fieldset>
-            </div>
-
-            <div id="debug-panel" class="tab-panel" role="tabpanel" aria-labelledby="debug-tab" hidden>
-                <fieldset id="debug-fields" disabled>
-                    <label class="check-row"><input id="diagnostics-enabled" type="checkbox" aria-controls="diagnostic-controls debug-shortcuts" checked> Enable diagnostics</label>
-                    <fieldset id="diagnostic-controls">
-                        <label for="debug-view">Shader view</label>
-                        <select id="debug-view"></select>
-                        <details id="advanced-diagnostics">
-                            <summary>Advanced diagnostics</summary>
-                            <div id="debug-options" class="debug-options"></div>
-                        </details>
-                        <p class="field-note">Inspect the winning sample, ray traversal, or the number of texture fetches per pixel.</p>
-                    </fieldset>
-                </fieldset>
-            </div>
-
-            <div class="inspector-footer">
-                <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-                <span id="viewer-state" role="status">Initializing WebGL2</span>
-            </div>
-        </aside>
-
-        <section class="viewer" aria-label="Interactive scan viewer">
-            <div class="viewport">
-                <canvas class="webgl" aria-label="Three-dimensional projection of the current scan"></canvas>
-                <div class="viewport-tools" id="viewport-tools" hidden>
-                    <div class="view-modes" id="debug-shortcuts" role="group" aria-label="Viewport display">
-                        <button type="button" data-view="0" aria-pressed="true">MIP</button>
-                        <button type="button" data-view="453" aria-pressed="false">MIP depth</button>
-                        <button type="button" data-view="907" aria-pressed="false">Fetches</button>
-                    </div>
-                    <button type="button" class="reset-view" id="reset-view"><span aria-hidden="true">↺</span> Reset view</button>
                 </div>
-                <div class="load-status" id="load-status" role="status" aria-live="polite">
+            </details>
+            <details name="app-menu">
+                <summary>View</summary>
+                <div class="menu-panel">
+                    <div class="menu-group" role="group" aria-label="Color mode">
+                        <button type="button" data-theme="light" aria-pressed="true">Light mode</button>
+                        <button type="button" data-theme="dark" aria-pressed="false">Dark mode</button>
+                    </div>
+                    <div class="menu-group" role="group" aria-label="Coordinate space">
+                        <button type="button" data-space="world" aria-pressed="true" disabled>World space</button>
+                        <button type="button" data-space="grid" aria-pressed="false" disabled>Grid space</button>
+                    </div>
+                </div>
+            </details>
+            <details name="app-menu">
+                <summary>Controls</summary>
+                <div class="menu-panel">
+                    <button type="button" data-control-panel="render-panel" aria-controls="render-panel" aria-current="true">Rendering</button>
+                    <button type="button" data-control-panel="display-panel" aria-controls="display-panel">Display</button>
+                    <button type="button" data-control-panel="overlays-panel" aria-controls="overlays-panel">Overlays</button>
+                    <button type="button" data-control-panel="debug-panel" aria-controls="debug-panel">Debug</button>
+                </div>
+            </details>
+            <details name="app-menu">
+                <summary>Help</summary>
+                <div class="menu-panel">
+                    <button type="button" id="open-volume-parameters" data-dialog="volume-dialog" disabled>Volume parameters</button>
+                    <button type="button" data-dialog="navigation-dialog">Navigation help</button>
+                    <button type="button" data-dialog="research-dialog">About the research</button>
+                </div>
+            </details>
+        </nav>
+
+        <input id="scan-file" type="file" accept=".nii,.nii.gz" aria-label="Choose a NIfTI scan" hidden>
+        <section class="viewer" aria-label="Interactive volume viewer">
+            <div class="viewport" id="viewport">
+                <canvas class="webgl" tabindex="0" aria-label="3D projection of the current scan" aria-describedby="navigation-help"></canvas>
+                <div class="viewport-actions navigation-actions" role="group" aria-label="View controls">
+                    <button type="button" data-camera="orbit" aria-pressed="true" disabled>Orbit</button>
+                    <button type="button" data-camera="fly" aria-pressed="false" disabled>Fly</button>
+                    <button type="button" id="reset-view" title="Fit scan (Home)" disabled>Fit</button>
+                </div>
+                <div class="viewport-actions fly-actions" id="fly-actions" role="group" aria-label="Fly movement" hidden>
+                    <button type="button" id="fly-forward">Forward</button>
+                    <button type="button" id="fly-back">Back</button>
+                </div>
+                <div id="orientation-control" role="group" aria-label="Align camera to patient orientation" hidden>
+                    <canvas id="orientation-cube" width="192" height="192" aria-hidden="true" hidden></canvas>
+                </div>
+                <select id="patient-view" aria-label="Patient view" hidden>
+                    <option value="">Patient view</option>
+                    <option value="L">Left</option>
+                    <option value="R">Right</option>
+                    <option value="P">Posterior</option>
+                    <option value="A">Anterior</option>
+                    <option value="I">Inferior</option>
+                    <option value="S">Superior</option>
+                </select>
+                <div class="viewport-actions">
+                    <button type="button" id="capture-view" aria-label="Capture PNG" title="Capture PNG" disabled>
+                        <svg class="capture-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <path d="M14.3 8 20 17.9 M9.7 8h11.4 M7.4 12l5.7-9.9 M9.7 16 4 6.1 M14.3 16H2.9 M16.6 12l-5.7 9.9"></path>
+                        </svg>
+                    </button>
+                    <button type="button" id="fullscreen-toggle" aria-label="Enter fullscreen" title="Enter fullscreen" disabled><span aria-hidden="true">⛶</span></button>
+                </div>
+                <div class="loading" id="load-status" role="status" aria-live="polite">
                     <strong id="load-title">Starting the viewer</strong>
                     <span id="load-message">Initializing WebGL2</span>
-                    <progress id="load-progress" max="1" aria-label="Scan download"></progress>
+                    <progress id="load-progress" max="1" aria-label="Scan preparation"></progress>
                     <button type="button" id="retry-load" hidden>Retry</button>
                     <button type="button" id="dismiss-load" hidden>Dismiss</button>
                 </div>
-            </div>
-            <div class="navigation" aria-label="Navigation shortcuts">
-                <span><b>Drag</b> Orbit</span>
-                <span><b>Scroll / pinch</b> Zoom</span>
-                <span><b>Right-drag / two fingers</b> Pan</span>
+                <div id="capture-error" class="stage-message" role="status" hidden></div>
+                <figure class="counter-legend" id="counter-legend" hidden>
+                    <figcaption id="counter-legend-title"></figcaption>
+                    <div id="counter-legend-scale">
+                        <canvas id="counter-legend-ramp" width="257" height="1" aria-hidden="true"></canvas>
+                        <canvas id="counter-legend-overflow" width="257" height="1" aria-hidden="true"></canvas>
+                        <div class="counter-legend-ticks">
+                            <div id="counter-legend-ticks"></div>
+                            <span class="counter-legend-top"><input id="counter-legend-maximum" type="number" min="1" max="16777216" step="1" inputmode="numeric" aria-label="Counter color maximum" title="Counts above this value fade toward white. Clear to restore the shader reference."></span>
+                        </div>
+                    </div>
+                    <button type="button" id="reset-counter" title="Reset to the shader counter reference">Reset scale</button>
+                </figure>
             </div>
         </section>
 
-        <section class="readouts" aria-label="Rendering statistics">
-            <dl class="metrics">
-                <div><dt>Source grid</dt><dd id="source-grid">—</dd></div>
-                <div><dt>Render grid</dt><dd id="render-grid">—</dd></div>
-                <div><dt>Voxel spacing</dt><dd id="voxel-spacing">—</dd></div>
-                <div><dt>Draw buffer</dt><dd id="draw-buffer">—</dd></div>
-            </dl>
-            <div class="frame-meter">
-                <div><span class="metric-label">Submitted frames</span><span id="fps-value">Idle</span></div>
-                <button type="button" id="fps-toggle" aria-pressed="false" disabled>Measure FPS</button>
+        <aside class="inspector" aria-label="Inspector">
+            <fieldset class="threshold-controls" id="window-fields" aria-label="Display window" disabled>
+                <div class="setting-title">
+                    <label for="window-low">Intensity floor</label>
+                    <input id="window-low-value" type="number" min="0" max="0.995" step="0.005" value="0.000" inputmode="decimal" aria-label="Intensity floor number">
+                </div>
+                <input id="window-low" type="range" min="0" max="0.995" step="0.005" value="0">
+                <div class="setting-title">
+                    <label for="window-high">Intensity ceiling</label>
+                    <input id="window-high-value" type="number" min="0.005" max="1" step="0.005" value="1.000" inputmode="decimal" aria-label="Intensity ceiling number">
+                </div>
+                <input id="window-high" type="range" min="0.005" max="1" step="0.005" value="1">
+                <div class="window-actions">
+                    <span>Normalized 0–1</span>
+                    <button type="button" id="reset-window">Reset window</button>
+                </div>
+            </fieldset>
+
+            <fieldset class="inspector-panels" id="settings-fields" aria-label="Viewer settings" disabled>
+                <section class="control-panel" id="render-panel" aria-labelledby="render-heading">
+                    <h2 id="render-heading" tabindex="-1">Rendering</h2>
+                    <label class="select-setting">Traversal
+                        <select id="traversal"><option value="cells">Cell maximum</option><option value="traces">Trace samples</option></select>
+                    </label>
+                    <fieldset class="control-group" id="acceleration-fields" aria-label="Block skipping">
+                        <label class="select-setting">Shadow map
+                            <select id="shadow-map-method"><option value="faces">Face extrema</option><option value="paths">Discrete paths</option></select>
+                        </label>
+                        <label class="select-setting" title="Limits in X, Y, Z order. The ray’s dominant axis sets the limit.">Max distance (blocks)
+                            <select id="distance-encoding"></select>
+                        </label>
+                        <label class="select-setting">Block size (cells) <select id="block-size"></select></label>
+                        <label class="select-setting">Error tolerance (%)
+                            <input id="shadow-tolerance" type="number" min="0" max="100" step="any" inputmode="decimal" required>
+                        </label>
+                        <button type="button" id="time-map" title="Apply the settings above and measure map preprocessing">Rebuild</button>
+                        <p class="field-note" id="map-state" role="status"></p>
+                        <output id="map-timing" role="status"></output>
+                        <label class="check-setting"><input type="checkbox" id="skipping-enabled"> Block skipping</label>
+                    </fieldset>
+                </section>
+
+                <section class="control-panel" id="display-panel" aria-labelledby="display-heading" hidden>
+                    <h2 id="display-heading" tabindex="-1">Display</h2>
+                    <label class="select-setting">View
+                        <select id="display-view">
+                            <option value="0">MIP</option>
+                            <option value="453">MIP depth</option>
+                            <option value="907">Fetches</option>
+                            <option value="debug" disabled hidden>Debug diagnostic</option>
+                        </select>
+                    </label>
+                    <label class="select-setting">Colormap <select id="palette"></select></label>
+                    <label class="check-setting"><input type="checkbox" id="motion-quality" checked> Adaptive resolution</label>
+                </section>
+
+                <section class="control-panel" id="overlays-panel" aria-labelledby="overlays-heading" hidden>
+                    <h2 id="overlays-heading" tabindex="-1">Overlays</h2>
+                    <label class="check-setting"><input type="checkbox" id="hide-projection"> Hide projection</label>
+                    <label class="check-setting"><input type="checkbox" id="volume-box"> Volume box</label>
+                    <label class="check-setting"><input type="checkbox" id="show-orientation" aria-describedby="orientation-status"> Orientation cube</label>
+                    <p class="field-note" id="orientation-status" hidden></p>
+                    <label class="check-setting"><input type="checkbox" id="candidate-blocks" aria-describedby="candidate-status"> Candidate blocks</label>
+                    <p class="field-note" id="candidate-status" role="status"></p>
+                    <div class="control-group">
+                        <label class="check-setting"><input type="checkbox" id="show-ray"> Ray inspection</label>
+                        <div id="ray-inspection" hidden>
+                            <div class="button-row">
+                                <button type="button" id="select-ray" aria-pressed="false">Select ray</button>
+                                <button type="button" id="clear-ray" disabled>Clear</button>
+                            </div>
+                            <p id="ray-inspection-status" class="field-note" role="status"></p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="control-panel" id="debug-panel" aria-labelledby="debug-heading" hidden>
+                    <h2 id="debug-heading" tabindex="-1">Debug</h2>
+                    <label class="check-setting"><input type="checkbox" id="debug-enabled" aria-controls="debug-options"> Enable debug</label>
+                    <div id="debug-options" hidden>
+                        <div class="debug-views" role="group" aria-label="Diagnostics">
+                            <nav class="debug-categories" id="debug-categories" aria-label="Debug categories"></nav>
+                            <div class="debug-variable-panels" id="debug-variables"></div>
+                        </div>
+                    </div>
+                </section>
+            </fieldset>
+        </aside>
+
+        <aside class="ray-results" id="ray-results" aria-labelledby="ray-results-title" hidden>
+            <header class="ray-results-header">
+                <h2 id="ray-results-title">Ray results</h2>
+                <button type="button" id="toggle-ray-results" aria-expanded="true" aria-controls="ray-results-body" aria-label="Collapse ray results" title="Collapse ray results">▸</button>
+            </header>
+            <div class="ray-results-body" id="ray-results-body">
+                <div id="profile-panel" hidden>
+                    <h3>Ray intensity profile</h3>
+                    <canvas id="ray-profile" width="480" height="260" role="img" aria-label="Normalized intensity versus distance from volume entry. The pink marker shows the MIP value and depth. Shading marks skipped intervals."></canvas>
+                    <div class="profile-labels"><span id="profile-start"></span><span>Depth (mm)</span><span id="profile-end"></span></div>
+                </div>
+                <p class="field-note" id="ray-profile-unavailable" role="status" hidden></p>
+                <dl class="ray-profile-metrics">
+                    <div><dt><i class="ray-winner-dot" id="ray-winner-dot" aria-hidden="true"></i>MIP value</dt><dd id="ray-peak"></dd></div>
+                    <div><dt title="Physical distance from the camera-facing volume entry">Depth</dt><dd id="ray-depth"></dd></div>
+                </dl>
+                <table class="ray-summary" id="ray-summary">
+                    <caption>Summary</caption>
+                    <tbody>
+                        <tr><th scope="row" title="Block visits that triggered a skip. A distance skip can cross multiple blocks."><i class="ray-shadow-swatch" aria-hidden="true"></i>Skipped blocks</th><td id="ray-skipped-blocks"></td></tr>
+                        <tr><th scope="row"><i class="ray-candidate-swatch" aria-hidden="true"></i>Candidate blocks</th><td id="ray-candidate-count"></td></tr>
+                        <tr><th scope="row">Cells</th><td id="ray-cells"></td></tr>
+                        <tr><th scope="row">Traces</th><td id="ray-traces"></td></tr>
+                        <tr><th scope="row">Blocks</th><td id="ray-blocks"></td></tr>
+                        <tr><th scope="row">Fetches</th><td id="ray-fetches"></td></tr>
+                    </tbody>
+                </table>
             </div>
-        </section>
+        </aside>
+
+        <footer class="workstation-status" aria-label="Rendering status">
+            <span class="viewer-status"><span id="status-dot" aria-hidden="true"></span><span id="viewer-state" role="status">Initializing WebGL2</span></span>
+            <span id="navigation-help">Drag to orbit · Shift-drag to pan · Scroll or pinch to zoom</span>
+            <details class="render-details" id="render-details">
+                <summary>Rendering details</summary>
+                <div class="render-readouts">
+                    <dl class="grid-readouts">
+                        <div><dt>Source grid</dt><dd id="source-grid">—</dd></div>
+                        <div><dt>Render grid</dt><dd id="render-grid">—</dd></div>
+                        <div><dt>Voxel spacing</dt><dd id="voxel-spacing">—</dd></div>
+                        <div><dt>Draw buffer</dt><dd id="draw-buffer">—</dd></div>
+                    </dl>
+                    <div class="frame-meter">
+                        <span class="fps-readout" id="fps-value" aria-label="Submitted frames per second">Idle</span>
+                        <button type="button" id="fps-toggle" aria-pressed="false" disabled>Measure FPS</button>
+                    </div>
+                </div>
+            </details>
+        </footer>
     </main>
+
+    <dialog id="volume-dialog" aria-labelledby="volume-heading">
+        <form method="dialog"><button class="dialog-close" aria-label="Close volume parameters">×</button></form>
+        <h2 id="volume-heading">Volume parameters</h2>
+        <dl class="volume-readouts">
+            <div><dt>Scan</dt><dd id="volume-name">—</dd></div>
+            <div><dt>Source grid</dt><dd class="volume-measurement" id="volume-source-grid">—</dd></div>
+            <div><dt>Render grid</dt><dd class="volume-measurement" id="volume-render-grid">—</dd></div>
+            <div><dt>Render voxel spacing</dt><dd class="volume-measurement" id="volume-spacing">—</dd></div>
+            <div><dt>Physical extent</dt><dd class="volume-measurement" id="volume-size">—</dd></div>
+            <div><dt>Display space</dt><dd id="volume-space">World</dd></div>
+            <div><dt>Drawing buffer</dt><dd class="volume-measurement" id="volume-buffer">—</dd></div>
+        </dl>
+    </dialog>
+    <dialog id="navigation-dialog" aria-labelledby="navigation-heading">
+        <form method="dialog"><button class="dialog-close" aria-label="Close navigation help">×</button></form>
+        <h2 id="navigation-heading">Navigation help</h2>
+        <p>In Orbit, drag to rotate around the scan. Shift-drag, right-drag, or drag with two fingers to pan. Scroll or pinch to zoom. Fit returns to the overview. With the viewport focused, Home fits and +/− zooms.</p>
+        <p>In Fly, drag to look around. Use W/A/S/D to move, Space/C to rise or descend, and Shift to move faster. The arrow keys also turn or move forward and back. Use the Forward and Back buttons to step through the scan without a keyboard.</p>
+        <p>Choose a named Patient view or click an orientation cube face to align the camera. In ray selection mode, click the viewport or press Enter on it to inspect the center pixel. Escape cancels selection.</p>
+    </dialog>
+    <dialog id="research-dialog" aria-labelledby="research-heading">
+        <form method="dialog"><button class="dialog-close" aria-label="Close research information">×</button></form>
+        <h2 id="research-heading">Maximum intensity projection</h2>
+        <p>MIPViewer finds the brightest value along each orthographic ray through a scalar NIfTI scan. Cell traversal maximizes the trilinear interpolant within each cell. Trace traversal tests discrete samples along the ray.</p>
+        <p><a class="paper-link" target="_blank" rel="noopener" href="./paper/references/Interactive%20High-Quality%20Maximum%20Intensity%20Projection.pdf">Interactive High-Quality Maximum Intensity Projection</a></p>
+        <p><a class="paper-link" target="_blank" rel="noopener" href="./paper/references/Maximum%20intensity%20projection%20using%20bidirectional%20compositing%20with%20block%20skipping.pdf">Maximum intensity projection using bidirectional compositing with block skipping</a></p>
+        <p><a class="paper-link" target="_blank" rel="noopener" href="./paper/references/Maximum%20intensity%20projection%20at%20warp%20speed.pdf">Maximum intensity projection at warp speed</a></p>
+    </dialog>
 
     <script type="module" src="./script.js"></script>
 </body>

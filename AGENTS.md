@@ -1,0 +1,9 @@
+# Development instructions
+
+- Read [ARCHITECTURE.md](ARCHITECTURE.md) before broad exploration. Use its entry points to trace the affected path, then use `rg` on the named symbols, imports, and GLSL includes. Batch independent reads and reuse confirmed context. Expand the search only to resolve a specific gap.
+- Work from the current tree. Check `git status --short` and preserve existing changes. Use `readme.md` for user workflows and recorded verification. Treat older project notes and experiments as historical unless the live code confirms them.
+- Keep changes local to the responsible layer. Follow neighboring JS, TS, and GLSL naming and style, including the existing `u_*` uniforms and uppercase shader defines. Reuse the live implementations and keep JS uniforms, GLSL branches, and packed texture layouts in sync.
+- Preserve coordinate, sampling, precision, and traversal contracts. Cover edge cases such as axis-aligned and reversed rays, ties, flat volumes, and partial blocks as relevant. Keep texture and tensor ownership correct across replacement, failure, and teardown.
+- Prefer reducing algorithmic work, fetches, allocations, or readbacks on measured hot paths. Keep shader variants and UI changes scoped to the task. Compare performance on the same scan, view, buffer size, and settings. Report preprocessing and frame cost separately.
+- Choose verification by changed path. Run `npm run build -- --outDir <absolute-scratch-directory>` for bundle changes. Exercise affected variants in a hardware-accelerated WebGL2 browser. For numerical or skipping changes, use synthetic volumes and the frozen-ray comparison with skipping off. Report peak value, winning depth, and relevant counters or timings.
+- Update only the affected sections of `ARCHITECTURE.md` when contracts or entry points change. Update this file only when development instructions change. Report the change, checks run, and any unresolved limitations concisely.

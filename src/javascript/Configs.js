@@ -12,10 +12,6 @@ export default class Configs extends EventEmitter
         'cells',
         'traces',
     ])
-    static SkippingMethods = Object.freeze([
-        'shadow',
-        'distance',
-    ])
     static BlockSizes = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8])
     static ShadowMapMethods = Object.freeze(['faces', 'paths'])
     static DistanceVariations = Object.freeze([
@@ -39,12 +35,19 @@ export default class Configs extends EventEmitter
         
         this.distanceVariation = '8bit'
         this.marchingMethod = 'cells'
-        this.skippingMethod = 'distance'
         this.shadowMapMethod = 'faces'
         this.colormap = 'viridis'
 
         this.skippingEnabled = true
-        this.debugEnabled = true
+        this.debugEnabled = false
+        this.bernsteinEnabled = false
+        this.variationEnabled = false
+        this.coordinateSpace = 'world'
+        this.projectionVisible = true
+        this.volumeBoxVisible = false
+        this.candidateBlocksVisible = false
+        this.orientationVisible = true
+        this.rayInspectionVisible = false
     }
 
     set(key, value) 
@@ -75,11 +78,6 @@ export default class Configs extends EventEmitter
         if (key === 'marchingMethod' && !Configs.MarchingMethods.includes(value)) 
         {
             console.warn(`Invalid MarchingMethod: "${value}"`)
-            return
-        }
-        if (key === 'skippingMethod' && !Configs.SkippingMethods.includes(value)) 
-        {
-            console.warn(`Invalid SkippingMethod: "${value}"`)
             return
         }
         if (key === 'blockSize' && (!Number.isInteger(value) || value <= 0)) 

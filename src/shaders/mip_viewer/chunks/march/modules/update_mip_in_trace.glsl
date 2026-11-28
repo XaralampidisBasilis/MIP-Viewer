@@ -15,3 +15,7 @@ if (mip.update)
 
 }
 
+#ifdef RAY_CAPTURE
+capturePeak(trace.distance, trace.value, mip.update);
+#endif
+

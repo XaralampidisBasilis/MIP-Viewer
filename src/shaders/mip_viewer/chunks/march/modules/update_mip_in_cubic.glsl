@@ -14,3 +14,13 @@ if (mip.update)
 
     #endif
 }
+
+#ifdef RAY_CAPTURE
+if (mip.update) capturePeak(mip.distance, mip.value, true);
+captureTie(cell.entry_distance, cubic.values.x);
+captureTie(cell.exit_distance, cubic.values.w);
+#if BERNSTEIN_ENABLED == 1
+if (cubic.maximize)
+#endif
+    captureTie(mix(cell.entry_distance, cell.exit_distance, cubic.argmax_point), cubic.max_value);
+#endif

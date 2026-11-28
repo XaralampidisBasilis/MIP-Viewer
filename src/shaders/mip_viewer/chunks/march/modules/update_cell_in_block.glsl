@@ -25,13 +25,6 @@ if (cell.terminated)
     cell.exit_position = block.exit_position;
 }
     
-// update stats
-#if DEBUG_ENABLED == 1
-
-    stats.num_cells += 1;
-
-#endif
-
 #else
 
 // copy cell from block
@@ -43,5 +36,13 @@ cell.exit_position = block.exit_position;
 
 cell.terminated = true;
 
+#endif
+
+#if DEBUG_ENABLED == 1
+stats.num_cells += 1;
+#endif
+
+#ifdef RAY_CAPTURE
+captureCell(cell.entry_distance, cell.exit_distance);
 #endif
 

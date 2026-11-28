@@ -1,29 +1,31 @@
 
 // COMPUTE DEBUG
 
+#define COUNTER_COLOR(count, reference) to_color(turboBurn(float(count) / (u_debug.counter_maximum > 0.0 ? u_debug.counter_maximum : float(reference))))
+
 // num cells
-vec4 debug_stats_num_cells = to_color(turboBurn(float(stats.num_cells) / float(MAX_CELLS)));
+vec4 debug_stats_num_cells = COUNTER_COLOR(stats.num_cells, MAX_CELLS);
 
 // num traces
-vec4 debug_stats_num_traces = to_color(turboBurn(float(stats.num_traces) / float(MAX_TRACES)));
+vec4 debug_stats_num_traces = COUNTER_COLOR(stats.num_traces, MAX_TRACES);
 
 // num mips
-vec4 debug_stats_num_mips = to_color(turboBurn(float(stats.num_mips) / float(MAX_CELLS)));
+vec4 debug_stats_num_mips = COUNTER_COLOR(stats.num_mips, MAX_CELLS);
 
 // num cubics
-vec4 debug_stats_num_maxima = to_color(turboBurn(float(stats.num_maxima) / float(MAX_CELLS)));
+vec4 debug_stats_num_maxima = COUNTER_COLOR(stats.num_maxima, MAX_CELLS);
 
 // num blocks
-vec4 debug_stats_num_blocks = to_color(turboBurn(float(stats.num_blocks) / float(MAX_BLOCKS)));
+vec4 debug_stats_num_blocks = COUNTER_COLOR(stats.num_blocks, MAX_BLOCKS);
 
 // num fetches
-vec4 debug_stats_num_fetches = to_color(turboBurn(float(stats.num_volume_fetches + stats.num_distance_fetches) / float(MAX_CELLS + MAX_BLOCKS)));
+vec4 debug_stats_num_fetches = COUNTER_COLOR(stats.num_volume_fetches + stats.num_distance_fetches, MAX_CELLS + MAX_BLOCKS);
 
 // num_volume_fetches
-vec4 debug_stats_num_volume_fetches = to_color(turboBurn(float(stats.num_volume_fetches) / float(MAX_CELLS)));
+vec4 debug_stats_num_volume_fetches = COUNTER_COLOR(stats.num_volume_fetches, MAX_CELLS);
 
 // num_distance_fetches
-vec4 debug_stats_num_distance_fetches = to_color(turboBurn(float(stats.num_distance_fetches) / float(MAX_BLOCKS)));
+vec4 debug_stats_num_distance_fetches = COUNTER_COLOR(stats.num_distance_fetches, MAX_BLOCKS);
 
 
 // PRINT DEBUG

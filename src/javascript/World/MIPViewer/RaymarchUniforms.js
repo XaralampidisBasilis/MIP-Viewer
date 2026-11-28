@@ -8,7 +8,6 @@ const _inverseProjectionMatrix = new THREE.Matrix4()
 const _inverseViewMatrix = new THREE.Matrix4()
 const _cameraPositionLocal = new THREE.Vector3()
 const _cameraPositionIndex = new THREE.Vector3()
-const _drawingBufferSize = new THREE.Vector2()
 const _boxCenter = new THREE.Vector3()
 const _boxHalfExtent = new THREE.Vector3()
 const _boxCenterToPlaneOrigin = new THREE.Vector3()
@@ -36,7 +35,8 @@ function rayQuadrantIndex(signs, axis)
 
 function getSafeInverse(x)
 {
-    return Math.abs(x) > 1e-8 ? 1 / x : 1e8
+    // Nearly parallel components still need an inverse with the matching sign.
+    return (x < 0 ? -1 : 1) / Math.max(Math.abs(x), 1e-8)
 }
 
 function getBoxPlaneMinMaxDistance(boxMin, boxMax, planeOrigin, planeNormal)
@@ -107,8 +107,8 @@ function updateTransformUniforms(uniforms, camera, renderer)
 {
     const transform = uniforms.u_transform.value
 
-    renderer.getDrawingBufferSize(_drawingBufferSize)
-    transform.resolution.copy(_drawingBufferSize)
+    const gl = renderer.getContext()
+    transform.resolution.set(gl.drawingBufferWidth, gl.drawingBufferHeight)
 
     _inverseProjectionMatrix.copy(camera.projectionMatrixInverse)
     _inverseViewMatrix.copy(camera.matrixWorld)
@@ -169,6 +169,12 @@ export function updateRaymarchUniforms(viewer)
     _cameraPositionLocal.copy(camera.position).applyMatrix4(_inverseModelMatrix)
 
     updateRayUniforms(uniforms)
+    // A near plane inside the box removes potential occluders from the projection.
+    // Measure the box against the displayed plane, before anisotropic index scaling.
+    const halfDepth = (Math.abs(_worldDirection.x) * mesh.scale.x +
+        Math.abs(_worldDirection.y) * mesh.scale.y + Math.abs(_worldDirection.z) * mesh.scale.z) * 0.5
+    uniforms.u_ray.value.clip_near = _worldDirection.dot(mesh.position) -
+        _worldDirection.dot(camera.position) - halfDepth < camera.near
     updateTransformUniforms(uniforms, camera, renderer)
     updateBoxUniforms(uniforms, dimensions)
 }

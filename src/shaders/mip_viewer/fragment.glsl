@@ -12,6 +12,7 @@ void main()
 {
     #include "./chunks/structs/set_structs"
     #include "./chunks/raycast/compute_raycast"
+    if (ray.span_distance <= 0.0) discard;
     #include "./chunks/march/compute_march"
     #include "./chunks/shade/compute_shade"
 

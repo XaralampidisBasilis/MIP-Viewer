@@ -1,12 +1,10 @@
 #ifndef GET_RAY_ORIGIN
 #define GET_RAY_ORIGIN
 
-vec3 getRayOrigin()
+vec3 getRayOrigin(vec2 fragmentPosition)
 {
-    // Convert the current fragment position from pixel coordinates
-    // to normalized screen coordinates in the range [0, 1].
-    // The +0.5 shifts from pixel corner to pixel center.
-    vec2 uv = (gl_FragCoord.xy + vec2(0.5)) / u_transform.resolution;
+    // Retain the projection's half-pixel offset from gl_FragCoord for all passes.
+    vec2 uv = (fragmentPosition + vec2(0.5)) / u_transform.resolution;
 
     // Convert from [0, 1] screen coordinates to normalized device coordinates
     // in the range [-1, 1].
