@@ -2,7 +2,9 @@ import * as THREE from 'three'
 import * as tf from '@tensorflow/tfjs'
 import * as DistanceMap from './GPGPUDistanceMap'
 import { computeBidirectionalShadowMap as computeFaceShadowMap } from './GPGPUShadowMapFaces'
+import { computeBidirectionalShadowMap as computeFaceShadowMapFused } from './GPGPUShadowMapFacesFused'
 import { computeBidirectionalShadowMap as computePathShadowMap } from './GPGPUShadowMapPaths'
+import { computeBidirectionalShadowMaps as computePathShadowMaps, extractTensorFromAxisOctant } from './GPGPUShadowMapPathsFused'
 import { type Axis, type Octant, type Tuple } from '../../Utils/ShadowMapUtils'
 
 type DistanceVariant = 'isotropic' | 'unidirectional' | 'bidirectional'
@@ -249,6 +251,27 @@ function computeDistanceFromShadowMap(
 }
 
 type ShadowMapMethod = 'faces' | 'paths'
+type ShadowMapImplementation = 'fused' | 'unfused'
+
+function readDistanceMapData(
+    shadowMap: tf.Tensor3D,
+    variant: DistanceVariant,
+    axis: Axis,
+    octant: Octant,
+    maxDistance: number,
+    verbose: boolean = false,
+): Int32Array
+{
+    const distanceMap = computeDistanceFromShadowMap(shadowMap, variant, axis, octant, maxDistance, verbose)
+    try
+    {
+        return distanceMap.dataSync() as Int32Array
+    }
+    finally
+    {
+        distanceMap.dispose()
+    }
+}
 
 export function computeDistanceMapData(
     volume: tf.Tensor3D,
@@ -262,19 +285,16 @@ export function computeDistanceMapData(
     shadowMapMethod: ShadowMapMethod = 'faces',
 ): Int32Array
 {
-    const computeShadowMap = shadowMapMethod === 'paths' ? computePathShadowMap : computeFaceShadowMap
+    const computeShadowMap = shadowMapMethod === 'paths' ? computePathShadowMap : computeFaceShadowMapFused
     const shadowMap = computeShadowMap(volume, axis, octant, tolerance, blockSize)
-    let distanceMap: tf.Tensor3D | undefined
 
     try
     {
-        distanceMap = computeDistanceFromShadowMap(shadowMap, variant, axis, octant, maxDistance, verbose)
-        return distanceMap.dataSync() as Int32Array
+        return readDistanceMapData(shadowMap, variant, axis, octant, maxDistance, verbose)
     }
     finally
     {
         shadowMap.dispose()
-        distanceMap?.dispose()
     }
 }
 
@@ -342,20 +362,45 @@ export async function buildDistanceMapsPackedTexture(
     encoding: DistanceEncoding,
     shadowMapMethod: ShadowMapMethod,
     progress: (fraction: number) => Promise<void>,
+    shadowMapImplementation: ShadowMapImplementation = 'fused',
 ): Promise<PackedDistanceTexture>
 {
+    const fused = shadowMapImplementation === 'fused'
+    const computeFaces = fused ? computeFaceShadowMapFused : computeFaceShadowMap
+    const computeShadowMap = shadowMapMethod === 'paths' ? computePathShadowMap : computeFaces
     const maps: Int32Array[] = []
     let buildMilliseconds = 0
-    for (const { axis, octant } of DISTANCE_TARGETS)
+    let shadowMaps: tf.Tensor5D | undefined
+    try
     {
-        // Yield between directions so the preview and progress can be painted.
-        await progress(maps.length / DISTANCE_TARGETS.length)
-        const start = performance.now()
-        maps.push(tf.tidy(() => computeDistanceMapData(
-            volume, variant, axis, octant, tolerance, blockSize,
-            maxEncodableDistance(encoding, axis), false, shadowMapMethod,
-        )))
-        buildMilliseconds += performance.now() - start
+        for (const { axis, octant } of DISTANCE_TARGETS)
+        {
+            // Yield between directions so the preview and progress can be painted.
+            await progress(maps.length / DISTANCE_TARGETS.length)
+            const start = performance.now()
+            const maxDistance = maxEncodableDistance(encoding, axis)
+            if (shadowMapMethod === 'paths' && fused)
+                shadowMaps ??= computePathShadowMaps(volume, axis, '+', tolerance, blockSize)
+
+            const shadows = shadowMaps
+            maps.push(tf.tidy(() => {
+                const shadowMap = shadows
+                    ? extractTensorFromAxisOctant(shadows, axis, octant)
+                    : computeShadowMap(volume, axis, octant, tolerance, blockSize)
+                return readDistanceMapData(shadowMap, variant, axis, octant, maxDistance)
+            }))
+
+            if (shadowMaps && DISTANCE_TARGETS[maps.length]?.axis !== axis)
+            {
+                shadowMaps.dispose()
+                shadowMaps = undefined
+            }
+            buildMilliseconds += performance.now() - start
+        }
+    }
+    finally
+    {
+        shadowMaps?.dispose()
     }
     await progress(1)
     const start = performance.now()

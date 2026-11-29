@@ -42,6 +42,7 @@
                     <div class="menu-group" role="group" aria-label="Coordinate space">
                         <button type="button" data-space="world" aria-pressed="true" disabled>World space</button>
                         <button type="button" data-space="grid" aria-pressed="false" disabled>Grid space</button>
+                        <button type="button" data-space="texture" aria-pressed="false" disabled>Texture space (0–1)</button>
                     </div>
                     <div class="menu-group" role="group" aria-label="Viewport cube">
                         <button type="button" id="cube-overlay-orientation" data-cube-overlay="orientation" aria-pressed="false" aria-describedby="orientation-status" disabled>Orientation cube</button>
@@ -143,6 +144,9 @@
                     <fieldset class="control-group" id="acceleration-fields" aria-label="Block skipping">
                         <label class="select-setting">Shadow map
                             <select id="shadow-map-method"><option value="faces">Face extrema</option><option value="paths">Discrete paths</option></select>
+                        </label>
+                        <label class="select-setting">Shadow implementation
+                            <select id="shadow-map-implementation"><option value="fused">Fused</option><option value="unfused">Unfused</option></select>
                         </label>
                         <label class="select-setting" title="Limits in X, Y, Z order. The ray’s dominant axis sets the limit.">Max distance (blocks)
                             <select id="distance-encoding"></select>

@@ -167,12 +167,14 @@ export default class Experience
 
     timeAcceleration(settings)
     {
+        const { shadowMapImplementation = this.configs.shadowMapImplementation } = settings
         if (!this.scan || this.loading || !Configs.BlockSizes.includes(settings.blockSize) ||
             !Configs.ShadowMapMethods.includes(settings.shadowMapMethod) ||
+            !Configs.ShadowMapImplementations.includes(shadowMapImplementation) ||
             !Configs.DistanceVariations.includes(settings.distanceVariation) ||
             !Number.isFinite(settings.errorTolerance) || settings.errorTolerance < 0 || settings.errorTolerance > 1) return
 
-        return this.rebuildAcceleration(settings, this.configs.skippingEnabled, true)
+        return this.rebuildAcceleration({ ...settings, shadowMapImplementation }, this.configs.skippingEnabled, true)
     }
 
     async rebuildAcceleration(settings, enabled, timed = false)
@@ -229,6 +231,7 @@ export default class Experience
         this.computes.current.distanceMap = map
         this.configs.blockSize = settings.blockSize
         this.configs.shadowMapMethod = settings.shadowMapMethod
+        this.configs.shadowMapImplementation = map.shadowMapImplementation
         this.configs.distanceVariation = settings.distanceVariation
         this.configs.errorTolerance = settings.errorTolerance
         this.configs.set('skippingEnabled', enabled)

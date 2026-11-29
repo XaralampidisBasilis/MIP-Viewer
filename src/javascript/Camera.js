@@ -210,7 +210,7 @@ export default class Camera extends EventEmitter
         this.trigger('change')
     }
 
-    changeSpace(previousSize, nextSize)
+    changeSpace(previousSize, nextSize, nextCenter)
     {
         this.interruptAlignment()
         const scale = nextSize.clone().divide(previousSize)
@@ -219,8 +219,8 @@ export default class Camera extends EventEmitter
         const up = camera.up.clone().multiply(scale).normalize()
         // Preserve the grid-space viewing direction and the projected area around the focus.
         const viewScale = Math.sqrt(scale.x * scale.y * scale.z / back.length())
-        this.focus.multiply(scale)
-        this.pivot.multiply(scale)
+        this.focus.sub(this.pivot).multiply(scale).add(nextCenter)
+        this.pivot.copy(nextCenter)
         this.displayFromWorld.multiply(scale)
         this.setBounds(nextSize)
         this.setRotation(this.rotationFor(back, up), up)

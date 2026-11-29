@@ -20,11 +20,9 @@ import * as su from '../../Utils/ShadowMapUtils'
 import * as DistanceUtils from './GPGPUDistanceMapFused'
 import { GPGPUProgram } from '@tensorflow/tfjs-backend-webgl'
 import { MathBackendWebGL } from '@tensorflow/tfjs-backend-webgl'
-import { unstack3dPacked } from './unstack3dPacked'
-import { stack3dPacked } from './stack3dPacked'
-import { minPool3dPacked, maxPool3dPacked } from './pool3dPacked'
-import { logicalOr3dPacked } from './logicalOr3dPacked'
-import { where3dPacked } from './where3dPacked'
+import { stack3dBlocks } from './stack3d'
+import { stack3dPacked, stack3dPackedBlocks } from './stack3dPacked'
+import { minPool3dPacked } from './pool3dPacked'
 import { type Sign, type Octant, type Axis } from '../../Utils/ShadowMapUtils'
 
 /**
@@ -59,6 +57,13 @@ export function extractTensorFromAxisOctant(
     const octants = octantsLayoutFromSignAxis(dominantSign, dominantAxis)
 
     const index = octants.findIndex((octant) => octant === directionOctant)
+    if (tf.getBackend() === 'webgl')
+    {
+        const [depth, height, width] = tensor.shape
+        const program = new ExtractShadowMapProgram([depth, height, width])
+        return runWebGLProgram(program, [tensor], tensor.dtype, [[index]], true) as tf.Tensor3D
+    }
+
     const row = Math.floor(index / 2);
     const col = index % 2;
 
@@ -169,14 +174,36 @@ function runWebGLProgram(
     return tf.engine().makeTensorFromTensorInfo(info)
 }
 
+class ExtractShadowMapProgram implements GPGPUProgram
+{
+    variableNames = ['A']
+    packedInputs = true
+    packedOutput = false
+    customUniforms = [{ name: 'lane', type: 'int' as const }]
+    outputShape: [number, number, number]
+    userCode = `
+        void main()
+        {
+            ivec3 coords = getOutputCoords();
+            vec4 values = getA(coords.x, coords.y, coords.z, 0, 0);
+            setOutput(values[lane]);
+        }
+        `
+
+    constructor(shape: [number, number, number])
+    {
+        this.outputShape = shape
+    }
+}
+
 /**
- * Expands a scalar volume into packed vertex values. Each RGBA lane starts with
- * the same source value; later passes interpret lanes as different ray classes.
+ * Pads the source lattice in TFJS's spatial 2x2 layout so each vertex value
+ * can be shared by all four directions.
  */
 class ComputeVertexValuesProgram implements GPGPUProgram
 {
     variableNames = ['A']
-    outputShape: [number, number, number, 2, 2]
+    outputShape: [number, number, number]
     userCode: string
     packedInputs = false
     packedOutput = true
@@ -185,22 +212,14 @@ class ComputeVertexValuesProgram implements GPGPUProgram
     {
         const [depth, height, width] = shape
 
-        this.outputShape = [depth + 2, height + 2, width + 2, 2, 2]
+        this.outputShape = [depth + 2, height + 2, width + 2]
         this.userCode = `
         const ivec3 minCoords = ivec3(0);
         const ivec3 maxCoords = ivec3(${width - 1}, ${height - 1}, ${depth - 1});
 
-        bool validVoxelCoords(ivec3 voxelCoords)
-        {
-            return 
-                voxelCoords.x >= minCoords.x && voxelCoords.x <= maxCoords.x &&
-                voxelCoords.y >= minCoords.y && voxelCoords.y <= maxCoords.y &&
-                voxelCoords.z >= minCoords.z && voxelCoords.z <= maxCoords.z;
-        }
-
         ivec3 outputCoords()
         {
-            ivec5 vertexCoords = getOutputCoords();
+            ivec3 vertexCoords = getOutputCoords();
             return ivec3(vertexCoords.z, vertexCoords.y, vertexCoords.x);
         }
 
@@ -218,49 +237,79 @@ class ComputeVertexValuesProgram implements GPGPUProgram
 
         void main()
         {
-            setOutput(vec4(vertexValueAt(outputCoords())));
+            ivec3 vertexCoords = outputCoords();
+            bool xEdge = vertexCoords.x >= ${width + 1};
+            bool yEdge = vertexCoords.y >= ${height + 1};
+            setOutput(vec4(
+                vertexValueAt(vertexCoords),
+                xEdge ? 0.0 : vertexValueAt(vertexCoords + ivec3(1, 0, 0)),
+                yEdge ? 0.0 : vertexValueAt(vertexCoords + ivec3(0, 1, 0)),
+                xEdge || yEdge ? 0.0 : vertexValueAt(vertexCoords + ivec3(1, 1, 0))
+            ));
         }
         `
     }
 }
 
 /**
- * One dynamic-programming propagation step for a single sweep slice.
- *
- * A is the current raw packed slice. B is the already-propagated previous slice.
- * The RGBA lanes propagate four transverse octants at once, so the shader reads
- * a 3x3 neighborhood from B and forms one bottleneck per lane.
+ * Propagates and classifies four octants in one sweep step. A supplies the
+ * padded source values, B the previous slice's signed bounds, and C the
+ * forward cell flags during the reverse sweep.
  */
-class PropagateVertexMinmaxValuesProgram implements GPGPUProgram
+class PropagateVertexShadowsProgram implements GPGPUProgram
 {
     variableNames = ['A', 'B']
     outputShape: [number, number, number, 2, 2]
     userCode: string
     packedInputs = true
     packedOutput = true
-    customUniforms = [{ name: 'slice', type: 'int' as const }]
+    customUniforms = [{ name: 'slice', type: 'int' as const }, { name: 'tolerance', type: 'float' as const }]
 
     constructor(
         sliceShape: [number, number, number, 2, 2],
-        dominantAxis: Axis = 'z',
-        dominantSign: Sign = '+',
+        vertexShape: [number, number, number],
+        dominantAxis: Axis,
+        dominantSign: Sign,
+        first: number,
+        hollow: boolean,
     ) {
         const [depth, height, width, ] = sliceShape
+        const [vertexDepth, vertexHeight, vertexWidth] = vertexShape
+        const octants = octantsLayoutFromSignAxis(dominantSign, dominantAxis)
+        const { permute } = su.dominantAxisOctantToPermuteReverse(dominantAxis, octants[0])
+        const axes = ['z', 'y', 'x']
+        const transverseEntry = octants.map(octant => permute.slice(1).map(dimension => {
+            const entry = su.getOctantSign(octant, dimension) === '-' ? sliceShape[dimension] - 1 : 0
+            return `sliceCoords.${axes[dimension]} == ${entry}`
+        }).join(' || ')).join(',\n                ')
+
+        if (hollow) this.variableNames.push('C')
 
         this.outputShape = sliceShape
         this.userCode = `
-        const float NEG_INF = -3.402823466e+38;
-
+        const float SHADOWED_ZERO = -2.0;
         const ivec3 minCoords = ivec3(0);
         const ivec3 maxCoords = ivec3(${width - 1}, ${height - 1}, ${depth - 1});
 
-        bool validSliceCoords(ivec3 sliceCoords)
+        ${hollow ? `
+        uint cellShadowBitsAt(ivec3 cellCoords)
         {
-            return 
-                ${(width  > 1) ? 'sliceCoords.x >= minCoords.x && sliceCoords.x <= maxCoords.x' : 'true'} &&
-                ${(height > 1) ? 'sliceCoords.y >= minCoords.y && sliceCoords.y <= maxCoords.y' : 'true'} &&
-                ${(depth  > 1) ? 'sliceCoords.z >= minCoords.z && sliceCoords.z <= maxCoords.z' : 'true'};
+            const ivec3 maxCellCoords = ivec3(${vertexWidth - 2}, ${vertexHeight - 2}, ${vertexDepth - 2});
+            cellCoords = clamp(cellCoords, minCoords, maxCellCoords);
+            vec4 values = getC(cellCoords.z, cellCoords.y, cellCoords.x);
+            return uint(getChannel(values, vec2(cellCoords.y, cellCoords.x)));
         }
+
+        bvec4 computeVertexHoles(ivec3 vertexCoords)
+        {
+            return bvec4(
+                (cellShadowBitsAt(vertexCoords - ivec3(${cellOffset(0, 0, 0, dominantAxis, dominantSign)})) & 1u) != 0u,
+                (cellShadowBitsAt(vertexCoords - ivec3(${cellOffset(0, 1, 0, dominantAxis, dominantSign)})) & 2u) != 0u,
+                (cellShadowBitsAt(vertexCoords - ivec3(${cellOffset(1, 0, 0, dominantAxis, dominantSign)})) & 4u) != 0u,
+                (cellShadowBitsAt(vertexCoords - ivec3(${cellOffset(1, 1, 0, dominantAxis, dominantSign)})) & 8u) != 0u
+            );
+        }
+        ` : ''}
 
         ivec3 outputCoords()
         {
@@ -270,13 +319,17 @@ class PropagateVertexMinmaxValuesProgram implements GPGPUProgram
 
         vec4 currentSliceAt(ivec3 sliceCoords)
         {
-            return getA(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0);
+            sliceCoords.${dominantAxis} = slice;
+            vec4 values = getA(sliceCoords.z, sliceCoords.y, sliceCoords.x);
+            vec4 current = vec4(getChannel(values, vec2(sliceCoords.y, sliceCoords.x)));
+            ${hollow ? 'return mix(current, vec4(0.0), computeVertexHoles(sliceCoords));' : 'return current;'}
         }
 
         vec4 previousSliceAt(ivec3 sliceCoords)
         {            
-            return validSliceCoords(sliceCoords) ? 
-                getB(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0) : vec4(NEG_INF);
+            sliceCoords = clamp(sliceCoords, minCoords, maxCoords);
+            vec4 values = getB(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0);
+            return mix(abs(values), vec4(0.0), equal(values, vec4(SHADOWED_ZERO)));
         }
 
         float min4(float a, float b, float c, float d)
@@ -284,9 +337,11 @@ class PropagateVertexMinmaxValuesProgram implements GPGPUProgram
             return min(min(min(a, b), c), d);
         }
 
-        vec4 computeVertexMinmaxValues(ivec3 sliceCoords)
+        vec4 computeVertexShadows(ivec3 sliceCoords)
         {
-            vec4 v111 =  currentSliceAt(sliceCoords + ivec3(${sliceOffset( 0,  0,  0, dominantAxis, dominantSign)}));
+            vec4 v111 = currentSliceAt(sliceCoords);
+            if (slice == ${first}) return v111;
+
             vec4 v000 = previousSliceAt(sliceCoords + ivec3(${sliceOffset(-1, -1, -1, dominantAxis, dominantSign)}));
             vec4 v100 = previousSliceAt(sliceCoords + ivec3(${sliceOffset( 0, -1, -1, dominantAxis, dominantSign)}));
             vec4 v200 = previousSliceAt(sliceCoords + ivec3(${sliceOffset( 1, -1, -1, dominantAxis, dominantSign)}));
@@ -303,13 +358,20 @@ class PropagateVertexMinmaxValuesProgram implements GPGPUProgram
                 min4(v100.b, v110.b, v200.b, v210.b),
                 min4(v110.a, v120.a, v210.a, v220.a) 
             );
-                        
-            return max(v111, minValues);
+
+            vec4 bounds = max(v111, minValues);
+            vec4 shadowedBounds = mix(-bounds, vec4(SHADOWED_ZERO), equal(bounds, vec4(0.0)));
+            vec4 vertexShadows = mix(bounds, shadowedBounds, lessThanEqual(v111 - minValues, vec4(tolerance)));
+
+            // A lane on an entry edge has a missing predecessor.
+            return mix(vertexShadows, v111, bvec4(
+                ${transverseEntry}
+            ));
         }
 
         void main()
         {
-            setOutput(computeVertexMinmaxValues(outputCoords()));
+            setOutput(computeVertexShadows(outputCoords()));
         }
         `
     }
@@ -399,156 +461,7 @@ class IterateVertexMinmaxValuesProgram implements GPGPUProgram
 }
 
 /**
- * Classifies packed vertices for four ray classes at once.
- *
- * A contains original packed vertex values. B contains propagated minmax values.
- * A lane is shadowed when its value is within tolerance of the lane bottleneck.
- */
-class ComputeVertexShadowsProgram implements GPGPUProgram
-{
-    variableNames = ['A', 'B']
-    outputShape: [number, number, number, 2, 2]
-    userCode: string
-    packedInputs = true
-    packedOutput = true
-    customUniforms = [{ name: 'tolerance', type: 'float' as const }]
-
-    constructor(
-        shape: [number, number, number, 2, 2],
-        dominantAxis: Axis = 'z',
-        dominantSign: Sign = '+'
-    ) {
-        const [depth, height, width, ] = shape
-    
-        this.outputShape = shape
-        this.userCode = `
-        const float NEG_INF = -3.402823466e+38;
-
-        const ivec3 minCoords = ivec3(0);
-        const ivec3 maxCoords = ivec3(${width - 1}, ${height - 1}, ${depth - 1});
-
-        bool validVertexCoords(ivec3 vertexCoords)
-        {
-            return 
-                vertexCoords.x >= minCoords.x && vertexCoords.x <= maxCoords.x &&
-                vertexCoords.y >= minCoords.y && vertexCoords.y <= maxCoords.y &&
-                vertexCoords.z >= minCoords.z && vertexCoords.z <= maxCoords.z;
-        }
-
-        ivec3 outputCoords()
-        {
-            ivec5 vertexCoords = getOutputCoords();
-            return ivec3(vertexCoords.z, vertexCoords.y, vertexCoords.x);
-        }
-
-        vec4 vertexValueAt(ivec3 vertexCoords)
-        {
-            return getA(vertexCoords.z, vertexCoords.y, vertexCoords.x, 0, 0);
-        }
-
-        vec4 vertexMinmaxAt(ivec3 vertexCoords)
-        {
-            return validVertexCoords(vertexCoords) ? 
-                getB(vertexCoords.z, vertexCoords.y, vertexCoords.x, 0, 0) : vec4(NEG_INF);
-        }
-
-        float min4(float a, float b, float c, float d)
-        {
-            return min(min(min(a, b), c), d);
-        }
-
-        bvec4 computeVertexShadows(ivec3 vertexCoords)
-        {
-            vec4 v111 =  vertexValueAt(vertexCoords + ivec3(${vertexOffset( 0,  0,  0, dominantAxis, dominantSign)}));
-            vec4 v000 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset(-1, -1, -1, dominantAxis, dominantSign)}));
-            vec4 v100 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 0, -1, -1, dominantAxis, dominantSign)}));
-            vec4 v200 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 1, -1, -1, dominantAxis, dominantSign)}));
-            vec4 v010 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset(-1,  0, -1, dominantAxis, dominantSign)}));
-            vec4 v110 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 0,  0, -1, dominantAxis, dominantSign)}));
-            vec4 v210 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 1,  0, -1, dominantAxis, dominantSign)}));
-            vec4 v020 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset(-1,  1, -1, dominantAxis, dominantSign)}));
-            vec4 v120 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 0,  1, -1, dominantAxis, dominantSign)}));
-            vec4 v220 = vertexMinmaxAt(vertexCoords + ivec3(${vertexOffset( 1,  1, -1, dominantAxis, dominantSign)}));
-           
-            vec4 minmaxValues = vec4(
-                min4(v000.r, v010.r, v100.r, v110.r),
-                min4(v010.g, v020.g, v110.g, v120.g),
-                min4(v100.b, v110.b, v200.b, v210.b),
-                min4(v110.a, v120.a, v210.a, v220.a) 
-            );
-
-            vec4 margins = v111 - minmaxValues;
-
-            return lessThanEqual(margins, vec4(tolerance));
-        }
-
-        void main()
-        {
-            setOutput(vec4(computeVertexShadows(outputCoords())));
-        }
-        `
-    }
-}
-
-/**
- * Builds the reverse-pass hole tensor from a packed forward cell mask.
- *
- * During the backward sweep, cells already rejected by the forward sweep should
- * not act as solid occluders. The lane shuffle here maps each forward lane to
- * its reversed ray class.
- */
-class ComputeVertexHolesProgram implements GPGPUProgram
-{
-    variableNames = ['A']
-    outputShape: [number, number, number, 2, 2]
-    userCode: string
-    packedInputs = true
-    packedOutput = true
-
-    constructor(
-        shape: [number, number, number, 2, 2],
-        dominantAxis: Axis = 'z',
-        dominantSign: Sign = '+'
-    ) {
-        const [depth, height, width, ] = shape
-
-        this.outputShape = [depth + 1, height + 1, width + 1, 2, 2]
-        this.userCode = `
-        const ivec3 minCoords = ivec3(0);
-        const ivec3 maxCoords = ivec3(${width - 1}, ${height - 1}, ${depth - 1});
-
-        ivec3 outputCoords()
-        {
-            ivec5 vertexCoords = getOutputCoords();
-            return ivec3(vertexCoords.z, vertexCoords.y, vertexCoords.x);
-        }
-
-        bvec4 cellShadowAt(ivec3 cellCoords)
-        {
-            cellCoords = clamp(cellCoords, minCoords, maxCoords);
-            return greaterThan(getA(cellCoords.z, cellCoords.y, cellCoords.x, 0, 0), vec4(0.5));
-        }
-
-        bvec4 computeVertexHoles(ivec3 vertexCoords)
-        {
-            return bvec4(
-                cellShadowAt(vertexCoords - ivec3(${cellOffset(0, 0, 0, dominantAxis, dominantSign)})).r,
-                cellShadowAt(vertexCoords - ivec3(${cellOffset(0, 1, 0, dominantAxis, dominantSign)})).g,
-                cellShadowAt(vertexCoords - ivec3(${cellOffset(1, 0, 0, dominantAxis, dominantSign)})).b,
-                cellShadowAt(vertexCoords - ivec3(${cellOffset(1, 1, 0, dominantAxis, dominantSign)})).a 
-            );
-        }
-
-        void main()
-        {            
-            setOutput(vec4(computeVertexHoles(outputCoords())));
-        }
-        `
-    }
-}
-
-/**
- * Promotes packed vertex shadows to packed cell shadows.
+ * Promotes signed vertex bounds to packed cell flags.
  *
  * A lane is rejected only when all relevant corners for that ray class are
  * shadowed, keeping the final culling mask conservative.
@@ -556,33 +469,40 @@ class ComputeVertexHolesProgram implements GPGPUProgram
 class ComputeCellShadowsProgram implements GPGPUProgram
 {
     variableNames = ['A']
-    outputShape: [number, number, number, 2, 2]
+    outputShape: [number, number, number] | [number, number, number, 2, 2]
     userCode: string
     packedInputs = true
     packedOutput = true
+    customUniforms = [{ name: 'sliceStart', type: 'int' as const }]
 
     constructor(
         shape: [number, number, number, 2, 2],
         dominantAxis: Axis = 'z',
-        dominantSign: Sign = '+'
+        dominantSign: Sign = '+',
+        bidirectional: boolean = false,
+        compact: boolean = false,
     ) {
         const [depth, height, width, ] = shape
 
-        this.outputShape = [depth - 1, height - 1, width - 1, 2, 2]
+        if (bidirectional) this.variableNames.push('B')
+
+        const cellShape: [number, number, number] = [depth - 1, height - 1, width - 1]
+        this.outputShape = compact ? cellShape : [...cellShape, 2, 2]
+        this.packedOutput = !compact
         this.userCode = `
         const ivec3 minCoords = ivec3(0);
         const ivec3 maxCoords = ivec3(${width - 1}, ${height - 1}, ${depth - 1});
             
         ivec3 outputCoords()
         {
-            ivec5 cellCoords = getOutputCoords();
+            ${compact ? 'ivec3' : 'ivec5'} cellCoords = getOutputCoords();
             return ivec3(cellCoords.z, cellCoords.y, cellCoords.x);
         }
 
         bvec4 vertexShadowsAt(ivec3 vertexCoords)
         {
             vertexCoords = clamp(vertexCoords, minCoords, maxCoords);
-            return greaterThan(getA(vertexCoords.z, vertexCoords.y, vertexCoords.x, 0, 0), vec4(0.5));
+            return lessThan(getA(vertexCoords.z, vertexCoords.y, vertexCoords.x, 0, 0), vec4(0.0));
         }
 
         bvec4 computeCellShadows(ivec3 cellCoords)
@@ -608,7 +528,21 @@ class ComputeCellShadowsProgram implements GPGPUProgram
 
         void main()
         {
-            setOutput(vec4(computeCellShadows(outputCoords())));
+            ivec3 cellCoords = outputCoords();
+            ${bidirectional ? `
+            ivec3 forwardCellCoords = cellCoords;
+            forwardCellCoords.${dominantAxis} += sliceStart;
+            vec4 values = getB(forwardCellCoords.z, forwardCellCoords.y, forwardCellCoords.x);
+            uint bits = uint(getChannel(values, vec2(forwardCellCoords.y, forwardCellCoords.x)));
+            if (bits == 15u)
+            {
+                setOutput(vec4(1.0));
+                return;
+            }
+            vec4 forwardCellShadows = vec4(notEqual(uvec4(bits) & uvec4(1u, 2u, 4u, 8u), uvec4(0u)));
+            setOutput(max(forwardCellShadows, vec4(computeCellShadows(cellCoords))));` : compact ?
+            'setOutput(dot(vec4(computeCellShadows(cellCoords)), vec4(1.0, 2.0, 4.0, 8.0)));' :
+            'setOutput(vec4(computeCellShadows(cellCoords)));'}
         }
         `
     }
@@ -616,52 +550,80 @@ class ComputeCellShadowsProgram implements GPGPUProgram
 
 
 /**
- * Converts scalar volume values into packed RGBA vertex values.
+ * Prepares one padded source value per vertex.
  */
-function computeVertexValues(
-    volume: tf.Tensor3D
-): tf.Tensor5D
+function computeVertexValues(volume: tf.Tensor3D): tf.Tensor3D
 {
-    const shape = volume.shape as [number, number, number]
-    const program = new ComputeVertexValuesProgram(shape)
-    const vertexValues = runWebGLProgram(program, [volume], 'float32', [], true) 
-    return vertexValues as tf.Tensor5D
+    const program = new ComputeVertexValuesProgram(volume.shape)
+    return runWebGLProgram(program, [volume], 'float32', [], true) as tf.Tensor3D
 }
 
 /**
- * Propagates packed directional minmax values one slice at a time along the
- * selected dominant axis and sign.
+ * Classifies groups of four vertices during propagation and collects packed
+ * cell masks. Chunk boundaries follow the pooling grid so each chunk can be
+ * reduced before the outputs are assembled.
  */
-function propagateVertexMinmaxValues(
-    vertexValues: tf.Tensor5D,
+function computeSweptCellShadows(
+    vertexValues: tf.Tensor3D,
     axis: Axis,
     sign: Sign,
-    verbose: boolean = false
-): tf.Tensor5D
+    tolerance: number,
+    blockSize: number,
+    forwardCellShadows?: tf.Tensor3D,
+    compact: boolean = false,
+): tf.Tensor[]
 {
-    const dimension = su.axisToDimension(axis)
-    const backwards = sign === '-'
-    
-    const slices = unstack3dPacked(vertexValues, dimension)
-    const shape = slices[0].shape as [number, number, number, 2, 2]
-    const propagate = new PropagateVertexMinmaxValuesProgram(shape, axis, sign)
+    return tf.tidy(() => {
+        const dimension = su.axisToDimension(axis)
+        const backwards = sign === '-'
+        const shape: [number, number, number, 2, 2] = [...vertexValues.shape, 2, 2]
+        const count = shape[dimension]
+        shape[dimension] = 1
 
-    const start = backwards ? slices.length - 2 : 1
-    const end = backwards ? -1 : slices.length
-    const step = backwards ? -1 : 1
+        const first = backwards ? count - 1 : 0
+        const end = backwards ? -1 : count
+        const step = backwards ? -1 : 1
+        const propagate = new PropagateVertexShadowsProgram(shape, vertexValues.shape, axis, sign, first, Boolean(forwardCellShadows))
+        const cellsPerChunk = Math.max(1, Math.floor(15 / blockSize)) * blockSize
+        const blocks: tf.Tensor[] = []
+        const previous = tf.zeros(shape)
+        const inputs = forwardCellShadows ? [vertexValues, previous, forwardCellShadows] : [vertexValues, previous]
 
-    for (let i = start; i !== end; i += step)
-    {
-        const next = runWebGLProgram(propagate, [slices[i], slices[i-step]], 'float32', [[i]], true)
-        tf.dispose(slices[i])
-        slices[i] = next
-    }
+        let slices = [runWebGLProgram(propagate, inputs, 'float32', [[first], [tolerance]], true)]
+        previous.dispose()
+        let sliceStart = first
+        // Start a reverse sweep with the partial chunk at the high end.
+        let cellCount = backwards ? first % cellsPerChunk || cellsPerChunk : cellsPerChunk
 
-    const vertexMinmaxValues = stack3dPacked(slices, dimension) 
-    tf.dispose(slices)
-    if (verbose) logMean3d('vertexMinmaxValues', vertexMinmaxValues)
+        for (let i = first + step; i !== end; i += step)
+        {
+            inputs[1] = slices[slices.length - 1]
+            const current = runWebGLProgram(propagate, inputs, 'float32', [[i], [tolerance]], true)
+            slices.push(current)
+            const finished = i + step === end
+            if (slices.length - 1 < cellCount && !finished) continue
 
-    return vertexMinmaxValues as tf.Tensor5D
+            // Both chunks use this boundary plane. The stack consumes its inputs.
+            if (!finished) slices[slices.length - 1] = current.clone()
+            const vertexShadows = stack3dPacked(backwards ? slices.reverse() : slices, dimension) as tf.Tensor5D
+            const cellShadows = computeCellShadows(vertexShadows, axis, sign, Math.min(sliceStart, i), forwardCellShadows, compact)
+            vertexShadows.dispose()
+
+            if (blockSize === 1 || compact)
+                blocks.push(cellShadows)
+            else
+            {
+                blocks.push(minPool3dPacked(cellShadows as tf.Tensor5D, blockSize, blockSize, 0, 'ceil'))
+                cellShadows.dispose()
+            }
+
+            slices = [current]
+            sliceStart = i
+            cellCount = cellsPerChunk
+        }
+
+        return backwards ? blocks.reverse() : blocks
+    })
 }
 
 /**
@@ -694,61 +656,22 @@ function iterateVertexMinmaxValues(
 }
 
 /**
- * Converts propagated packed minmax values into a packed vertex shadow mask.
- */
-function computeVertexShadows(
-    vertexValues: tf.Tensor5D,
-    vertexMinmaxValues: tf.Tensor5D,
-    axis: Axis,
-    sign: Sign,
-    tolerance: number,
-    verbose: boolean = false
-): tf.Tensor5D
-{
-    const shape = vertexValues.shape as [number, number, number, 2, 2]
-    const program = new ComputeVertexShadowsProgram(shape, axis, sign)
-    const vertexShadows = runWebGLProgram(program, [vertexValues, vertexMinmaxValues], 'bool', [[tolerance]], true) 
-    if (verbose) logMean3d('vertexShadows', vertexShadows)
-
-    return vertexShadows as tf.Tensor5D
-}
-
-/**
- * Converts a packed vertex shadow mask into a packed cell shadow mask.
+ * Converts signed vertex bounds into packed cell flags.
  */
 function computeCellShadows(
     vertexShadows: tf.Tensor5D,
     axis: Axis,
     sign: Sign,
-    verbose: boolean = false
-): tf.Tensor5D
+    sliceStart: number,
+    forwardCellShadows?: tf.Tensor3D,
+    compact: boolean = false,
+): tf.Tensor
 {
     const shape = vertexShadows.shape as [number, number, number, 2, 2]
-    const program = new ComputeCellShadowsProgram(shape, axis, sign)
-    const cellShadows = runWebGLProgram(program, [vertexShadows], 'bool', [], true) 
-    if (verbose) logMean3d('cellShadows', cellShadows)
-
-    return cellShadows as tf.Tensor5D
+    const program = new ComputeCellShadowsProgram(shape, axis, sign, Boolean(forwardCellShadows), compact)
+    const inputs = forwardCellShadows ? [vertexShadows, forwardCellShadows] : [vertexShadows]
+    return runWebGLProgram(program, inputs, compact ? 'float32' : 'bool', [[sliceStart]], true)
 }
-
-/**
- * Converts packed forward cell shadows into packed vertex holes for reverse propagation.
- */
-function computeVertexHoles(
-    cellShadows: tf.Tensor5D,
-    axis: Axis,
-    sign: Sign,
-    verbose: boolean = false
-): tf.Tensor5D
-{
-    const shape = cellShadows.shape as [number, number, number, 2, 2]
-    const program = new ComputeVertexHolesProgram(shape, axis, sign)
-    const vertexHoles = runWebGLProgram(program, [cellShadows], 'bool', [], true) 
-    if (verbose) logMean3d('vertexHoles', vertexHoles)
-
-    return vertexHoles as tf.Tensor5D
-}
-
 
 /**
  * Computes four unidirectional conservative cell-rejection masks in packed lanes.
@@ -762,23 +685,15 @@ export function computeUnidirectionalShadowMaps(
     verbose: boolean = false
 ): tf.Tensor5D
 {
-    const vertexValues = computeVertexValues(volume)
-    const vertexMinmax = propagateVertexMinmaxValues(vertexValues, dominantAxis, dominantSign, verbose)
-    const vertexShadows = computeVertexShadows(vertexValues, vertexMinmax, dominantAxis, dominantSign, errorTolerance, verbose)
-    tf.dispose([vertexValues, vertexMinmax])
+    return tf.tidy(() => {
+        const vertexValues = computeVertexValues(volume)
+        const blocks = computeSweptCellShadows(vertexValues, dominantAxis, dominantSign, errorTolerance, blockSize)
+        vertexValues.dispose()
+        const shadowMaps = stack3dPackedBlocks(blocks, su.axisToDimension(dominantAxis)) as tf.Tensor5D
+        if (verbose) logMean3d('shadowMaps', shadowMaps)
 
-    const cellShadows = computeCellShadows(vertexShadows, dominantAxis, dominantSign, verbose)
-    tf.dispose(vertexShadows)
-    if (verbose) logMean3d('cellShadows', cellShadows)
-
-    if (blockSize === 1) 
-        return cellShadows
-
-    const blockShadows = minPool3dPacked(cellShadows, blockSize, blockSize, 0, 'ceil') 
-    tf.dispose(cellShadows)
-    if (verbose) logMean3d('blockShadows', blockShadows)
-        
-    return blockShadows 
+        return shadowMaps
+    })
 }
 
 /**
@@ -793,47 +708,29 @@ export function computeBidirectionalShadowMaps(
     verbose: boolean = false
 ): tf.Tensor5D
 {
-    // Forward
-    const forwardSign = dominantSign
-    const forwardVertexValues = computeVertexValues(volume)
-    
-    const forwardVertexMinmaxValues = propagateVertexMinmaxValues(forwardVertexValues, dominantAxis, forwardSign, verbose)
-    const forwardVertexShadows = computeVertexShadows(forwardVertexValues, forwardVertexMinmaxValues, dominantAxis, forwardSign, errorTolerance, verbose)
-    tf.dispose(forwardVertexMinmaxValues)
+    return tf.tidy(() => {
+        const vertexValues = computeVertexValues(volume)
+        const dimension = su.axisToDimension(dominantAxis)
+        // Four forward flags fit exactly in one half-float value per cell.
+        const forwardBlocks = computeSweptCellShadows(vertexValues, dominantAxis, dominantSign, errorTolerance, 1, undefined, true)
+        const forwardFlags = stack3dBlocks(forwardBlocks, dimension)
+        const backend = tf.backend() as MathBackendWebGL
+        const packedFlags = backend.packTensor(forwardFlags)
+        const forwardCellShadows = tf.engine().makeTensorFromTensorInfo(packedFlags) as tf.Tensor3D
+        forwardFlags.dispose()
+        if (verbose) logMean3d('forwardCellShadows', forwardCellShadows)
 
-    const forwardCellShadows = computeCellShadows(forwardVertexShadows, dominantAxis, forwardSign, false)
-    tf.dispose(forwardVertexShadows)
-    if (verbose) logMean3d('forwardCellShadows', forwardCellShadows)
+        const backwardSign = su.reverseSign(dominantSign)
+        const bidirectionalBlocks = computeSweptCellShadows(
+            vertexValues, dominantAxis, backwardSign, errorTolerance, blockSize, forwardCellShadows,
+        )
+        tf.dispose([vertexValues, forwardCellShadows])
+        const shadowMaps = stack3dPackedBlocks(bidirectionalBlocks, dimension) as tf.Tensor5D
+        if (verbose) logMean3d('shadowMaps', shadowMaps)
 
-    // Backwards
-    const backwardSign = su.reverseSign(forwardSign)
-    const backwardVertexHoles = computeVertexHoles(forwardCellShadows, dominantAxis, backwardSign, verbose)
-    const backwardVertexValues = where3dPacked(backwardVertexHoles, 0, forwardVertexValues)
-    tf.dispose([backwardVertexHoles, forwardVertexValues])
-
-    const backwardVertexMinmaxValues = propagateVertexMinmaxValues(backwardVertexValues, dominantAxis, backwardSign, verbose)
-    const backwardVertexShadows = computeVertexShadows(backwardVertexValues, backwardVertexMinmaxValues, dominantAxis, backwardSign, errorTolerance, verbose)
-    tf.dispose([backwardVertexValues, backwardVertexMinmaxValues])
-
-    const backwardCellShadows = computeCellShadows(backwardVertexShadows, dominantAxis, backwardSign, false)
-    tf.dispose(backwardVertexShadows)
-    if (verbose) logMean3d('backwardCellShadows', backwardCellShadows)
-
-    // Bidirectional
-    const bidirectionalCellShadows = logicalOr3dPacked(forwardCellShadows, backwardCellShadows)
-    tf.dispose([forwardCellShadows, backwardCellShadows])
-    if (verbose) logMean3d('bidirectionalCellShadows', bidirectionalCellShadows)
-
-    if (blockSize === 1) 
-        return bidirectionalCellShadows
-
-    const bidirectionalBlockShadows = minPool3dPacked(bidirectionalCellShadows, blockSize, blockSize, 0, 'ceil') 
-    tf.dispose(bidirectionalCellShadows)
-    if (verbose) logMean3d('bidirectionalBlockShadows', bidirectionalBlockShadows)
-
-    return bidirectionalBlockShadows as tf.Tensor5D
+        return shadowMaps
+    })
 }
-
 
 /**
  * Computes packed conservative masks, then measures unidirectional distances

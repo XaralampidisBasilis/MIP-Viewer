@@ -90,6 +90,20 @@ function sliceOffset(
     return xyz(zyx)
 }
 
+function transverseEntryGLSL(
+    shape: [number, number, number, 2, 2],
+    dominantAxis: Axis,
+    directionOctant: Octant,
+): string
+{
+    const { permute, reverse } = su.dominantAxisOctantToPermuteReverse(dominantAxis, directionOctant)
+    const axes = ['z', 'y', 'x']
+    return permute.slice(1).map(dimension => {
+        const entry = reverse.includes(dimension) ? shape[dimension] - 1 : 0
+        return `sliceCoords.${axes[dimension]} == ${entry}`
+    }).join(' || ')
+}
+
 /**
  * Logs the mean over spatial axes without downloading the full tensor.
  */
@@ -101,7 +115,7 @@ function logMean3d(name: string, tensor: tf.Tensor): void
 /**
  * Runs a custom WebGL program and wraps the backend TensorInfo as a Tensor.
  */
-function runWebGLProgram(
+export function runWebGLProgram(
     program: GPGPUProgram,
     inputs: tf.Tensor[],
     dtype?: tf.DataType,
@@ -187,25 +201,32 @@ class HollowFaceMinValuesProgram implements GPGPUProgram
  * Initializes the face map from voxel data. Each output cell samples the eight
  * neighboring voxel corners and stores one minimum per outgoing face.
  */
-class ComputeFaceMinValuesProgram implements GPGPUProgram
+export class ComputeFaceMinValuesProgram implements GPGPUProgram
 {
     variableNames = ['A']
     outputShape: [number, number, number, 2, 2]
     userCode: string
     packedInputs = false
     packedOutput = true
+    customUniforms?: GPGPUProgram['customUniforms']
 
     constructor(
         shape: [number, number, number],
         dominantAxis: Axis = 'z',
         directionOctant: Octant = '+++',
         hollow: boolean = false,
+        sliceCount?: number,
     ) {
         const [depth, height, width] = shape
 
         if (hollow) this.variableNames.push('B')
 
         this.outputShape = [depth + 1, height + 1, width + 1, 2, 2]
+        if (sliceCount !== undefined)
+        {
+            this.outputShape[su.axisToDimension(dominantAxis)] = sliceCount
+            this.customUniforms = [{ name: 'sliceStart', type: 'int' }]
+        }
         this.userCode = `
         const float NEG_INF = -3.402823466e+38;
 
@@ -223,7 +244,9 @@ class ComputeFaceMinValuesProgram implements GPGPUProgram
         ivec3 outputCoords()
         {
             ivec5 cellCoords = getOutputCoords();
-            return ivec3(cellCoords.z, cellCoords.y, cellCoords.x);
+            ivec3 coords = ivec3(cellCoords.z, cellCoords.y, cellCoords.x);
+            ${sliceCount === undefined ? '' : `coords.${dominantAxis} += sliceStart;`}
+            return coords;
         }
 
         float voxelValueAt(ivec3 voxelCoords)
@@ -308,22 +331,29 @@ class ComputeFaceMinValuesProgram implements GPGPUProgram
  * Same cell-corner sampling as the min pass, but stores maxima for the final
  * tolerance comparison against the propagated bottleneck values.
  */
-class ComputeFaceMaxValuesProgram implements GPGPUProgram
+export class ComputeFaceMaxValuesProgram implements GPGPUProgram
 {
     variableNames = ['A']
     outputShape: [number, number, number, 2, 2]
     userCode: string
     packedInputs = false
     packedOutput = true
+    customUniforms?: GPGPUProgram['customUniforms']
 
     constructor(
         shape: [number, number, number],
         dominantAxis: Axis = 'z',
-        directionOctant: Octant = '+++'
+        directionOctant: Octant = '+++',
+        sliceCount?: number,
     ) {
         const [depth, height, width] = shape
 
         this.outputShape = [depth + 1, height + 1, width + 1, 2, 2]
+        if (sliceCount !== undefined)
+        {
+            this.outputShape[su.axisToDimension(dominantAxis)] = sliceCount
+            this.customUniforms = [{ name: 'sliceStart', type: 'int' }]
+        }
         this.userCode = `
         const float NEG_INF = -3.402823466e+38;
 
@@ -341,7 +371,9 @@ class ComputeFaceMaxValuesProgram implements GPGPUProgram
         ivec3 outputCoords()
         {
             ivec5 cellCoords = getOutputCoords();
-            return ivec3(cellCoords.z, cellCoords.y, cellCoords.x);
+            ivec3 coords = ivec3(cellCoords.z, cellCoords.y, cellCoords.x);
+            ${sliceCount === undefined ? '' : `coords.${dominantAxis} += sliceStart;`}
+            return coords;
         }
 
         float voxelValueAt(ivec3 voxelCoords)
@@ -419,21 +451,28 @@ class ComputeFaceMaxValuesProgram implements GPGPUProgram
  * Ordered slice-sweep propagation. A holds the raw face minima; B is the
  * propagated previous slice. Read the current plane directly from A.
  */
-class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
+export class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
 {
     variableNames = ['A', 'B']
     outputShape: [number, number, number, 2, 2]
     userCode: string
     packedInputs = true
     packedOutput = true
-    customUniforms = [{ name: 'slice', type: 'int' as const }]
+    customUniforms: NonNullable<GPGPUProgram['customUniforms']> = [{ name: 'slice', type: 'int' }]
 
     constructor(
         shape: [number, number, number, 2, 2],
         dominantAxis: Axis = 'z',
-        directionOctant: Octant = '+++'
+        directionOctant: Octant = '+++',
+        classify: boolean = false,
     ) {
         const [depth, height, width] = shape
+
+        if (classify)
+        {
+            this.variableNames.push('C')
+            this.customUniforms.push({ name: 'tolerance', type: 'float' })
+        }
 
         this.outputShape = shape
         this.userCode = `
@@ -488,7 +527,21 @@ class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
             return max(c111.z, minValues);
         }
 
-        vec3 computeFaceMinmaxValues(ivec3 sliceCoords)
+        ${classify ? `
+        ${computeFaceMarginsGLSL}
+
+        float computeCellShadow(ivec3 sliceCoords, vec3 c110, vec3 c101, vec3 c011)
+        {
+            if (${transverseEntryGLSL(shape, dominantAxis, directionOctant)}) return 0.0;
+
+            sliceCoords.${dominantAxis} = slice;
+            vec3 faceMaxValues = getC(sliceCoords.z, sliceCoords.y, sliceCoords.x, 0, 0).xyz;
+            vec3 faceMargins = computeFaceMargins(faceMaxValues, c110, c101, c011);
+            return float(all(lessThanEqual(faceMargins, vec3(tolerance))));
+        }
+        ` : ''}
+
+        ${classify ? 'vec4' : 'vec3'} computeFaceMinmaxValues(ivec3 sliceCoords)
         {
             vec3 c111 =  currentSliceAt(sliceCoords + ivec3(${sliceOffset( 0,  0,  0, dominantAxis, directionOctant)}));
             vec3 c011 =  currentSliceAt(sliceCoords + ivec3(${sliceOffset(-1,  0,  0, dominantAxis, directionOctant)}));
@@ -506,12 +559,12 @@ class PropagateFaceMinmaxValuesProgram implements GPGPUProgram
             c101.y = computeYFaceMinmaxValue(c101, c100, c001, c000);
             c111.z = computeZFaceMinmaxValue(c111, c110, c101, c011);
 
-            return c111;
+            ${classify ? 'return vec4(c111, computeCellShadow(sliceCoords, c110, c101, c011));' : 'return c111;'}
         }
 
         void main()
         {
-            setOutput(vec4(computeFaceMinmaxValues(outputCoords()), 0.0));
+            setOutput(${classify ? 'computeFaceMinmaxValues(outputCoords())' : 'vec4(computeFaceMinmaxValues(outputCoords()), 0.0)'});
         }
         `
     }
@@ -919,12 +972,7 @@ class ComputeCellShadowsSliceProgram implements GPGPUProgram
         directionOctant: Octant,
     ) {
         const [depth, height, width] = shape
-        const { permute, reverse } = su.dominantAxisOctantToPermuteReverse(dominantAxis, directionOctant)
-        const axes = ['z', 'y', 'x']
-        const transverseEntry = permute.slice(1).map(dimension => {
-            const entry = reverse.includes(dimension) ? shape[dimension] - 1 : 0
-            return `sliceCoords.${axes[dimension]} == ${entry}`
-        }).join(' || ')
+        const transverseEntry = transverseEntryGLSL(shape, dominantAxis, directionOctant)
 
         this.outputShape = [depth, height, width]
         this.userCode = `
@@ -983,18 +1031,19 @@ function hollowFaceMinValues(
     return hollowFaceMinima as tf.Tensor5D
 }
 
-function computeFaceMinValues(
+export function computeFaceMinValues(
     volume: tf.Tensor3D,
     dominantAxis: Axis,
     directionOctant: Octant,
     verbose: boolean = false,
     forwardCellShadows?: tf.Tensor3D,
+    slices?: { start: number, count: number },
 ): tf.Tensor5D
 {
     const shape = volume.shape
-    const program = new ComputeFaceMinValuesProgram(shape, dominantAxis, directionOctant, Boolean(forwardCellShadows))
+    const program = new ComputeFaceMinValuesProgram(shape, dominantAxis, directionOctant, Boolean(forwardCellShadows), slices?.count)
     const inputs = forwardCellShadows ? [volume, forwardCellShadows] : [volume]
-    const faceMinValues = runWebGLProgram(program, inputs, 'float32', [], true)
+    const faceMinValues = runWebGLProgram(program, inputs, 'float32', slices ? [[slices.start]] : [], true)
     if (verbose) logMean3d('faceMinValues', faceMinValues)
 
     return faceMinValues as tf.Tensor5D
@@ -1084,16 +1133,17 @@ function iterateFaceMinmaxValues(
     return faceMinmaxValues as tf.Tensor5D
 }
 
-function computeFaceMaxValues(
+export function computeFaceMaxValues(
     volume: tf.Tensor3D,
     dominantAxis: Axis,
     directionOctant: Octant,
-    verbose: boolean = false
+    verbose: boolean = false,
+    slices?: { start: number, count: number },
 ): tf.Tensor5D
 {
     const shape = volume.shape
-    const program = new ComputeFaceMaxValuesProgram(shape, dominantAxis, directionOctant)
-    const faceMaxValues = runWebGLProgram(program, [volume], 'float32', [], true) 
+    const program = new ComputeFaceMaxValuesProgram(shape, dominantAxis, directionOctant, slices?.count)
+    const faceMaxValues = runWebGLProgram(program, [volume], 'float32', slices ? [[slices.start]] : [], true)
     if (verbose) logMean3d('faceMaxValues', faceMaxValues)
 
     return faceMaxValues as tf.Tensor5D

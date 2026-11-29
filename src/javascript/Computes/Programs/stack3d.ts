@@ -222,15 +222,27 @@ export function stack3d(slices: tf.Tensor[], axis: Axis3 = 0, chunkSize?: number
     }
 
     // Pass 1: stack slices in groups of K -> produces "blocks" along axis.
-    let level: tf.Tensor[] = []
+    const blocks: tf.Tensor[] = []
     for (let start = 0; start < slices.length; start += K)
     {
         const end = Math.min(start + K, slices.length)
         const chunk = slices.slice(start, end)
-        level.push(stackSlices3d(chunk, axis))
+        blocks.push(stackSlices3d(chunk, axis))
     }
 
-    // Reduction passes: repeatedly concat blocks in groups of K until one remains.
+    return stack3dBlocks(blocks, axis, K)
+}
+
+/**
+ * Concatenates and consumes blocks along the given axis.
+ */
+export function stack3dBlocks(blocks: tf.Tensor[], axis: Axis3 = 0, chunkSize?: number): tf.Tensor
+{
+    assertAxis3(axis)
+    assertBlocks3d(blocks, axis)
+
+    const K = Math.max(2, getChunkSize(chunkSize))
+    let level = blocks
     while (level.length > 1)
     {
         const next: tf.Tensor[] = []

@@ -50,7 +50,7 @@ export default class MIPViewer
     start()
     {
         const { volumeMap } = this.computes
-        this.mesh.scale.copy(this.configs.coordinateSpace === 'grid' ? volumeMap.dimensions : volumeMap.size)
+        this.setDisplaySpace()
 
         const { uniforms } = this.material
         uniforms.u_textures.value.volume_map = volumeMap.texture
@@ -60,6 +60,16 @@ export default class MIPViewer
         volume.spacing_normalized.copy(volumeMap.spacing).normalize()
         volume.inv_dimensions.fromArray(volume.dimensions.toArray().map(size => 1 / size))
         this.applyConfig()
+    }
+
+    setDisplaySpace()
+    {
+        const { coordinateSpace } = this.configs
+        const { dimensions, size } = this.computes.volumeMap
+        const normalized = coordinateSpace === 'texture'
+        this.mesh.position.setScalar(normalized ? 0.5 : 0)
+        if (normalized) this.mesh.scale.setScalar(1)
+        else this.mesh.scale.copy(coordinateSpace === 'grid' ? dimensions : size)
     }
 
     update()
@@ -85,9 +95,8 @@ export default class MIPViewer
         if (key === 'coordinateSpace')
         {
             const oldSize = this.mesh.scale.clone()
-            const { dimensions, size } = this.computes.volumeMap
-            this.mesh.scale.copy(this.configs.coordinateSpace === 'grid' ? dimensions : size)
-            this.camera.changeSpace(oldSize, this.mesh.scale)
+            this.setDisplaySpace()
+            this.camera.changeSpace(oldSize, this.mesh.scale, this.mesh.position)
         }
         this.applyConfig()
     }

@@ -14,6 +14,7 @@ export default class Configs extends EventEmitter
     ])
     static BlockSizes = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8])
     static ShadowMapMethods = Object.freeze(['faces', 'paths'])
+    static ShadowMapImplementations = Object.freeze(['fused', 'unfused'])
     static DistanceVariations = Object.freeze([
         '1bit',
         '5bit',
@@ -33,6 +34,7 @@ export default class Configs extends EventEmitter
         this.distanceVariation = '5bit'
         this.marchingMethod = 'cells'
         this.shadowMapMethod = 'faces'
+        this.shadowMapImplementation = 'fused'
         this.colormap = 'viridis'
 
         this.skippingEnabled = true

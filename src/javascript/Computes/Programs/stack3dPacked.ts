@@ -11,6 +11,7 @@ type Axis3 = 0 | 1 | 2;
  * axis = 1 inputs: K tensors [D,1,W,2,2] -> output [D,K,W,2,2]
  * axis = 2 inputs: K tensors [D,H,1,2,2] -> output [D,H,K,2,2]
  *
+ * Alpha extraction writes only the fourth lane to a rank-3 scalar output.
  * Good for small K (<= 16) because it generates K samplers.
  */
 export class StackSlicesPackedProgram implements GPGPUProgram 
@@ -23,9 +24,10 @@ export class StackSlicesPackedProgram implements GPGPUProgram
     userCode: string
     enableShapeUniforms: boolean
 
-    constructor(outputShape: number[], numSlices: number, axis: Axis3) 
+    constructor(outputShape: number[], numSlices: number, axis: Axis3, alpha: boolean = false)
     {
         this.outputShape = outputShape;
+        this.packedOutput = !alpha
         this.enableShapeUniforms = useShapeUniforms(this.outputShape.length)
 
         this.variableNames = Array.from({ length: numSlices }, (_, i) => `S${i}`)
@@ -38,7 +40,7 @@ export class StackSlicesPackedProgram implements GPGPUProgram
         const inCoord = ['d', 'h', 'w']
         inCoord[axis] = '0'
 
-        const sliceCallArgs = `${inCoord[0]}, ${inCoord[1]}, ${inCoord[2]}, r, c`
+        const sliceCallArgs = `${inCoord[0]}, ${inCoord[1]}, ${inCoord[2]}, ${alpha ? '0, 0' : 'r, c'}`
         const kExpr = ['d', 'h', 'w'][axis]
 
         const selectSliceCode = () => 
@@ -60,14 +62,13 @@ export class StackSlicesPackedProgram implements GPGPUProgram
             int d = outC.x;
             int h = outC.y;
             int w = outC.z;
-            int r = outC.w;
-            int c = outC.u;
+            ${alpha ? '' : 'int r = outC.w;\n            int c = outC.u;'}
 
             int k = ${kExpr};
 
             vec4 v;
             ${selectSliceCode()}
-            setOutput(v);
+            setOutput(${alpha ? 'v.a' : 'v'});
         }`
     }
 }
@@ -231,18 +232,30 @@ export function stack3dPacked(slices: tf.Tensor[], axis: Axis3 = 0, chunkSize?: 
     }
 
     // Pass 1: stack slices in groups of K -> produces "blocks" along axis.
-    let level: tf.Tensor[] = []
+    const blocks: tf.Tensor[] = []
     for (let start = 0; start < slices.length; start += K) 
     {
         const end = Math.min(start + K, slices.length)
         const chunk = slices.slice(start, end)
 
-        level.push(stackSlicesPacked(chunk, axis))
+        blocks.push(stackSlicesPacked(chunk, axis))
         
         for (let i = start; i < end; i++) slices[i].dispose()
     }
 
-    // Reduction passes: repeatedly concat blocks in groups of K until one remains.
+    return stack3dPackedBlocks(blocks, axis, K)
+}
+
+/**
+ * Concatenates and consumes packed blocks along the given axis.
+ */
+export function stack3dPackedBlocks(blocks: tf.Tensor[], axis: Axis3 = 0, chunkSize?: number): tf.Tensor
+{
+    assertAxis3(axis)
+    assertBlocks(blocks, axis)
+
+    const K = Math.max(2, getChunkSize(chunkSize))
+    let level = blocks
     while (level.length > 1) 
     {
         const next: tf.Tensor[] = []

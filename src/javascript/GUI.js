@@ -120,12 +120,13 @@ export default class GUI
             const { x, y, z } = MAX_ENCODABLE_DISTANCES[encoding]
             elements['distance-encoding'].add(new Option(`${x} × ${y} × ${z}`, encoding))
         }
-        const { blockSize, shadowMapMethod, distanceVariation, errorTolerance } = experience.configs
+        const { blockSize, shadowMapMethod, shadowMapImplementation, distanceVariation, errorTolerance } = experience.configs
         elements['block-size'].value = blockSize
         elements['shadow-map-method'].value = shadowMapMethod
+        elements['shadow-map-implementation'].value = shadowMapImplementation
         elements['distance-encoding'].value = distanceVariation
         elements['shadow-tolerance'].value = errorTolerance * 100
-        for (const id of ['block-size', 'shadow-map-method', 'distance-encoding'])
+        for (const id of ['block-size', 'shadow-map-method', 'shadow-map-implementation', 'distance-encoding'])
             this.listen(id, 'change', () => this.syncAcceleration())
         this.listen('shadow-tolerance', 'input', () => this.syncAcceleration())
         this.listen('time-map', 'click', () => experience.timeAcceleration(this.draftMap))
@@ -315,6 +316,7 @@ export default class GUI
         return {
             blockSize: Number(elements['block-size'].value),
             shadowMapMethod: elements['shadow-map-method'].value,
+            shadowMapImplementation: elements['shadow-map-implementation'].value,
             distanceVariation: elements['distance-encoding'].value,
             errorTolerance: elements['shadow-tolerance'].valueAsNumber / 100,
         }
@@ -345,7 +347,11 @@ export default class GUI
         const { coordinateSpace, marchingMethod, cubeOverlay } = experience.configs
         for (const button of this.spaceButtons)
             button.setAttribute('aria-pressed', String(button.dataset.space === coordinateSpace))
-        elements['volume-space'].textContent = coordinateSpace === 'grid' ? 'Grid (unit voxel spacing)' : 'World (physical voxel spacing)'
+        elements['volume-space'].textContent = {
+            world: 'World (physical voxel spacing)',
+            grid: 'Grid (unit voxel spacing)',
+            texture: 'Texture (0–1 on each axis)',
+        }[coordinateSpace]
         elements.traversal.value = marchingMethod
         this.syncCandidateStatus()
         const hasPatientOrientation = Boolean(experience.computes.volumeMap?.patientOrientation)
